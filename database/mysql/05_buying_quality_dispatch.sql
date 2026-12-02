@@ -251,7 +251,10 @@ BEGIN
   DECLARE v_inspector VARCHAR(190);
   DECLARE v_batch CHAR(36);
   DECLARE v_item CHAR(36);
+  DECLARE v_job CHAR(36);
   DECLARE v_qty DECIMAL(16,3);
+  DECLARE v_batch_qty DECIMAL(16,3);
+  DECLARE v_inspected_at DATETIME(3);
   DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
 
   CALL sp_require_permission(p_actor, 'QC', 'create');
@@ -263,23 +266,37 @@ BEGIN
   END IF;
   SELECT name INTO v_inspector FROM users WHERE id = p_actor;
 
+  SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
   START TRANSACTION;
+    IF NULLIF(p_job_card_id, '') IS NOT NULL THEN
+      SELECT id INTO v_job FROM job_cards WHERE id = p_job_card_id LOCK IN SHARE MODE;
+    END IF;
+    SELECT item_id INTO v_item FROM batches WHERE batch_number = p_batch_number;
+    SELECT id INTO v_item FROM items WHERE id = v_item FOR UPDATE;
+    SELECT id, item_id, quantity INTO v_batch, v_item, v_batch_qty FROM batches
+     WHERE batch_number = p_batch_number FOR UPDATE;
+    -- Keep inspection order aligned with the batch lock when submissions overlap.
+    SELECT GREATEST(NOW(3), COALESCE(MAX(inspected_at) + INTERVAL 1000 MICROSECOND, NOW(3)))
+      INTO v_inspected_at FROM quality_inspections WHERE batch_number = p_batch_number;
     CALL sp_next_doc_no('QC', v_no);
     SET p_out_id = UUID();
     INSERT INTO quality_inspections
       (id, report_number, job_card_id, batch_number, status, sample_size, inspector_name,
-       inspector_id, rework_notes, qc_data)
+       inspector_id, inspected_at, rework_notes, qc_data, batch_output_qty)
     VALUES
       (p_out_id, v_no, NULLIF(p_job_card_id,''), p_batch_number, p_status, IFNULL(p_sample_size,5),
-       v_inspector, p_actor, NULLIF(p_rework_notes,''), p_qc_data);
+       v_inspector, p_actor, v_inspected_at, NULLIF(p_rework_notes,''), p_qc_data, v_batch_qty);
 
     IF p_status = 'SCRAP' THEN
-      SELECT id, item_id, quantity INTO v_batch, v_item, v_qty FROM batches
-       WHERE batch_number = p_batch_number FOR UPDATE;
       IF v_batch IS NOT NULL THEN
         IF EXISTS (SELECT 1 FROM stock_ledger_entries
                     WHERE batch_id = v_batch AND movement_type = 'SCRAP' AND warehouse = 'QC_HOLD') THEN
           SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'This batch has already been scrapped';
+        END IF;
+        SET v_qty = v_batch_qty - COALESCE((SELECT SUM(quantity) FROM stock_ledger_entries
+                                            WHERE batch_id = v_batch AND movement_type = 'DISPATCH'), 0);
+        IF v_qty <= 0 THEN
+          SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'There is no stock left in this batch to scrap';
         END IF;
         INSERT INTO stock_ledger_entries (item_id, batch_id, warehouse, quantity, movement_type, reference_id, notes)
         VALUES (v_item, v_batch, 'QC_HOLD', v_qty, 'SCRAP', p_out_id,
@@ -328,6 +345,42 @@ END $$
 -- PACKING & DISPATCH
 -- =============================================================================
 
+-- Call with the sales order locked. The item lock also coordinates unbatched stock adjustments.
+DROP PROCEDURE IF EXISTS sp_dispatch_check_batch $$
+CREATE PROCEDURE sp_dispatch_check_batch(
+  IN p_order_id CHAR(36), IN p_batch_id CHAR(36), IN p_qty DECIMAL(23,3), IN p_packing TINYINT)
+BEGIN
+  DECLARE v_item CHAR(36);
+  DECLARE v_batch CHAR(36);
+  DECLARE v_status VARCHAR(20);
+  DECLARE v_physical DECIMAL(23,3);
+  DECLARE v_packed DECIMAL(23,3);
+  DECLARE v_total DECIMAL(23,3);
+
+  SELECT item_id INTO v_item FROM batches WHERE id = p_batch_id;
+  SELECT id INTO v_item FROM items WHERE id = v_item FOR UPDATE;
+  SELECT id INTO v_batch FROM batches WHERE id = p_batch_id FOR UPDATE;
+  SELECT qc_status, physical_stock, packed_stock INTO v_status, v_physical, v_packed
+    FROM v_dispatch_batch_balance WHERE batch_id = v_batch;
+
+  IF v_physical IS NULL OR NOT EXISTS (
+    SELECT 1 FROM sales_order_items WHERE sales_order_id = p_order_id AND item_id = v_item
+  ) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Choose a finished-goods batch for an item on this order';
+  END IF;
+  IF NOT (v_status <=> 'PASS') THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'QC must pass this batch after its latest production before it can be packed or loaded';
+  END IF;
+  SELECT COALESCE(MAX(physical_stock), 0) INTO v_total FROM v_stock_balance WHERE item_id = v_item;
+  IF p_packing = 1 THEN
+    SET v_total = v_total - (SELECT COALESCE(SUM(packed_stock), 0)
+                             FROM v_dispatch_batch_balance WHERE item_id = v_item);
+  END IF;
+  IF p_qty > LEAST(v_physical - IF(p_packing = 1, v_packed, 0), v_total) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Not enough finished-goods stock available in this batch';
+  END IF;
+END $$
+
 -- p_items = '[{"batchId":"...","cartonCount":5,"qtyPerCarton":250}, ...]'
 -- Creates a delivery note and serial-numbered cartons (CTN-2026-00001, ...).
 DROP PROCEDURE IF EXISTS sp_delivery_note_create_and_pack $$
@@ -340,6 +393,8 @@ BEGIN
   DECLARE v_batch CHAR(36);
   DECLARE v_count INT;
   DECLARE v_qty   DECIMAL(16,3);
+  DECLARE v_status VARCHAR(30);
+  DECLARE v_customer VARCHAR(190);
   DECLARE v_i     INT;
   DECLARE v_done  TINYINT DEFAULT 0;
   DECLARE cur CURSOR FOR
@@ -347,7 +402,8 @@ BEGIN
       FROM JSON_TABLE(p_items, '$[*]' COLUMNS (
              batch_id       CHAR(36)      PATH '$.batchId',
              carton_count   INT           PATH '$.cartonCount',
-             qty_per_carton DECIMAL(16,3) PATH '$.qtyPerCarton')) jt;
+              qty_per_carton DECIMAL(16,3) PATH '$.qtyPerCarton')) jt
+     ORDER BY jt.batch_id;
   DECLARE CONTINUE HANDLER FOR NOT FOUND SET v_done = 1;
   DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
 
@@ -355,15 +411,16 @@ BEGIN
   IF IFNULL(JSON_LENGTH(p_items), 0) = 0 THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Nothing to pack';
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM sales_orders WHERE id = p_sales_order_id) THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Order not found';
-  END IF;
-
+  SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
   START TRANSACTION;
+    SELECT status, customer_name INTO v_status, v_customer FROM sales_orders WHERE id = p_sales_order_id FOR UPDATE;
+    IF v_status IS NULL OR v_status NOT IN ('CONFIRMED','APPROVED','IN_PRODUCTION','READY_TO_DISPATCH','DISPATCH_PREP') THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Choose an open, confirmed order to pack';
+    END IF;
     CALL sp_next_doc_no('DN', v_dn_no);
     SET p_dn_id = UUID();
     INSERT INTO delivery_notes (id, dn_number, sales_order_id, customer_name, status)
-    VALUES (p_dn_id, v_dn_no, p_sales_order_id, p_customer_name, 'DRAFT');
+    VALUES (p_dn_id, v_dn_no, p_sales_order_id, v_customer, 'DRAFT');
 
     SET v_done = 0;
     OPEN cur;
@@ -373,9 +430,7 @@ BEGIN
       IF v_count IS NULL OR v_count < 1 OR v_count > 2000 OR v_qty IS NULL OR v_qty <= 0 THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Carton count (1-2000) and quantity must be positive';
       END IF;
-      IF NOT EXISTS (SELECT 1 FROM batches WHERE id = v_batch) THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Batch not found';
-      END IF;
+      CALL sp_dispatch_check_batch(p_sales_order_id, v_batch, v_qty * v_count, 1);
       SET v_i = 0;
       WHILE v_i < v_count DO
         CALL sp_next_doc_no('CTN', v_code);
@@ -390,16 +445,15 @@ BEGIN
   COMMIT;
 END $$
 
--- Order-cockpit shortcut: add ONE carton to the order's delivery note (creates the note if needed)
-DROP PROCEDURE IF EXISTS sp_carton_quick_serialize $$
-CREATE PROCEDURE sp_carton_quick_serialize(
-  IN p_actor CHAR(36), IN p_order_id CHAR(36), IN p_quantity DECIMAL(16,3), IN p_carton_code VARCHAR(80))
+DROP PROCEDURE IF EXISTS sp_carton_serialize $$
+CREATE PROCEDURE sp_carton_serialize(
+  IN p_actor CHAR(36), IN p_order_id CHAR(36), IN p_note_id CHAR(36),
+  IN p_quantity DECIMAL(16,3), IN p_carton_code VARCHAR(80))
 BEGIN
   DECLARE v_dn CHAR(36);
   DECLARE v_dn_no VARCHAR(60);
   DECLARE v_cust VARCHAR(190);
   DECLARE v_status VARCHAR(30);
-  DECLARE v_fg CHAR(36);
   DECLARE v_batch CHAR(36);
   DECLARE v_code VARCHAR(80);
   DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
@@ -409,13 +463,19 @@ BEGIN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Carton quantity must be positive';
   END IF;
 
+  SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
   START TRANSACTION;
     SELECT customer_name, status INTO v_cust, v_status FROM sales_orders WHERE id = p_order_id FOR UPDATE;
-    IF v_cust IS NULL THEN
-      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Order not found';
+    IF v_status IS NULL OR v_status NOT IN ('CONFIRMED','APPROVED','IN_PRODUCTION','READY_TO_DISPATCH','DISPATCH_PREP') THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Choose an open, confirmed order to pack';
     END IF;
 
-    SELECT id INTO v_dn FROM delivery_notes WHERE sales_order_id = p_order_id ORDER BY created_at LIMIT 1;
+    SELECT id INTO v_dn FROM delivery_notes
+     WHERE sales_order_id = p_order_id AND status = 'DRAFT' AND (p_note_id IS NULL OR id = p_note_id)
+     ORDER BY created_at, id LIMIT 1;
+    IF p_note_id IS NOT NULL AND v_dn IS NULL THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'This delivery note is closed';
+    END IF;
     IF v_dn IS NULL THEN
       CALL sp_next_doc_no('DN', v_dn_no);
       SET v_dn = UUID();
@@ -423,18 +483,17 @@ BEGIN
       VALUES (v_dn, v_dn_no, p_order_id, v_cust, 'DRAFT');
     END IF;
 
-    -- batch: the work order's FG batch if named, else the newest extrusion batch of the ordered item
-    SELECT b.id INTO v_batch
-      FROM work_orders wo JOIN batches b ON b.batch_number = wo.fg_batch_number
-     WHERE wo.sales_order_id = p_order_id ORDER BY wo.created_at LIMIT 1;
+    SELECT b.batch_id INTO v_batch FROM v_dispatch_batch_balance b
+     WHERE b.qc_status = 'PASS' AND b.physical_stock - b.packed_stock >= p_quantity
+       AND EXISTS (SELECT 1 FROM sales_order_items WHERE sales_order_id = p_order_id AND item_id = b.item_id)
+     ORDER BY EXISTS (SELECT 1 FROM carton_labels c WHERE c.delivery_note_id = v_dn AND c.batch_id = b.batch_id) DESC,
+              EXISTS (SELECT 1 FROM work_orders wo WHERE wo.sales_order_id = p_order_id AND wo.fg_batch_number = b.batch_number) DESC,
+              b.batch_number
+     LIMIT 1;
     IF v_batch IS NULL THEN
-      SELECT b.id INTO v_batch
-        FROM sales_order_items soi JOIN batches b ON b.item_id = soi.item_id AND b.source = 'EXTRUSION'
-       WHERE soi.sales_order_id = p_order_id ORDER BY b.created_at DESC LIMIT 1;
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'No QC-passed batch has enough unpacked stock for this carton';
     END IF;
-    IF v_batch IS NULL THEN
-      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'No finished-goods batch exists for this order yet';
-    END IF;
+    CALL sp_dispatch_check_batch(p_order_id, v_batch, p_quantity, 1);
 
     IF p_carton_code IS NULL OR p_carton_code = '' THEN
       CALL sp_next_doc_no('CTN', v_code);
@@ -450,6 +509,13 @@ BEGIN
   COMMIT;
 
   SELECT v_code AS carton_code, v_dn AS delivery_note_id;
+END $$
+
+DROP PROCEDURE IF EXISTS sp_carton_quick_serialize $$
+CREATE PROCEDURE sp_carton_quick_serialize(
+  IN p_actor CHAR(36), IN p_order_id CHAR(36), IN p_quantity DECIMAL(16,3), IN p_carton_code VARCHAR(80))
+BEGIN
+  CALL sp_carton_serialize(p_actor, p_order_id, NULL, p_quantity, p_carton_code);
 END $$
 
 -- Dock-gate scan. Idempotent per carton: a repeat scan is refused with
@@ -470,7 +536,8 @@ BEGIN
   DECLARE v_total   INT;
   DECLARE v_scanned_cnt INT;
   DECLARE v_complete TINYINT DEFAULT 0;
-  DECLARE v_stock   DECIMAL(16,3) DEFAULT 0;
+  DECLARE v_order_status VARCHAR(30);
+  DECLARE v_note_status VARCHAR(20);
   DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
 
   CALL sp_require_permission(p_actor, 'Dispatch', 'scan');
@@ -478,7 +545,11 @@ BEGIN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Carton code is required';
   END IF;
 
+  SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
   START TRANSACTION;
+    SELECT dn.sales_order_id INTO v_so FROM carton_labels c
+      JOIN delivery_notes dn ON dn.id = c.delivery_note_id WHERE c.carton_code = p_carton_code;
+    SELECT status INTO v_order_status FROM sales_orders WHERE id = v_so FOR UPDATE;
     SELECT id, scanned, delivery_note_id, batch_id, quantity
       INTO v_id, v_scanned, v_dn, v_batch, v_qty
       FROM carton_labels WHERE carton_code = p_carton_code FOR UPDATE;
@@ -496,12 +567,12 @@ BEGIN
      WHERE id = v_id;
 
     IF v_scanned = 0 THEN
-      SELECT item_id INTO v_item FROM batches WHERE id = v_batch;
-      -- goods that are not in stock cannot leave on a vehicle
-      SELECT COALESCE(physical_stock, 0) INTO v_stock FROM v_stock_balance WHERE item_id = v_item;
-      IF v_stock < v_qty THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Not enough finished-goods stock to dispatch this carton';
+      SELECT status INTO v_note_status FROM delivery_notes WHERE id = v_dn;
+      IF v_note_status <> 'DRAFT' OR v_order_status = 'CANCELLED' THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'This delivery note or sales order is closed';
       END IF;
+      CALL sp_dispatch_check_batch(v_so, v_batch, v_qty, 0);
+      SELECT item_id INTO v_item FROM batches WHERE id = v_batch;
       INSERT INTO stock_ledger_entries (item_id, batch_id, warehouse, quantity, movement_type, reference_id, notes)
       VALUES (v_item, v_batch, 'MAIN', v_qty, 'DISPATCH', v_dn, CONCAT('Dispatched carton ', p_carton_code));
     END IF;
@@ -513,8 +584,15 @@ BEGIN
     IF v_complete = 1 THEN
       UPDATE delivery_notes SET status = 'DISPATCHED', dispatched_at = IFNULL(dispatched_at, NOW(3))
        WHERE id = v_dn AND status <> 'DISPATCHED';
-      SELECT sales_order_id INTO v_so FROM delivery_notes WHERE id = v_dn;
-      IF NOT EXISTS (SELECT 1 FROM delivery_notes WHERE sales_order_id = v_so AND status = 'DRAFT') THEN
+      IF NOT EXISTS (SELECT 1 FROM delivery_notes WHERE sales_order_id = v_so AND status = 'DRAFT')
+        AND NOT EXISTS (
+          SELECT 1 FROM sales_order_items soi WHERE soi.sales_order_id = v_so
+          GROUP BY soi.item_id
+          HAVING SUM(soi.qty) > (SELECT COALESCE(SUM(c.quantity), 0) FROM carton_labels c
+            JOIN delivery_notes dn ON dn.id = c.delivery_note_id
+            JOIN batches b ON b.id = c.batch_id
+            WHERE dn.sales_order_id = v_so AND b.item_id = soi.item_id AND c.scanned = 1)
+        ) THEN
         UPDATE sales_orders SET status = 'DISPATCHED'
          WHERE id = v_so AND status IN ('IN_PRODUCTION','READY_TO_DISPATCH','DISPATCH_PREP','CONFIRMED','APPROVED');
       END IF;

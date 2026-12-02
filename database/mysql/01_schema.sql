@@ -487,6 +487,7 @@ CREATE TABLE IF NOT EXISTS quality_inspections (
   inspected_at   DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   rework_notes   TEXT         NULL,
   qc_data        JSON         NULL,
+  batch_output_qty DECIMAL(16,3) NULL,
   PRIMARY KEY (id),
   UNIQUE KEY uq_qi_report (report_number),
   KEY ix_qi_batch (batch_number),

@@ -119,6 +119,29 @@ check('raw material stock is 30', stock($rm) === 30.0, 'got ' . stock($rm));
 
 echo "\n== Orders and the hard gate\n";
 $due = date('Y-m-d H:i:s', strtotime('+7 days'));
+$noBom = step('create a finished good without a BOM', fn () => Db::callOut('sp_item_save', [
+    $admin, null, "NO-BOM-$tag", "Unconfigured product $tag", 'FINISHED_GOODS', 'M', null, 0, 0, null,
+])[0]);
+$mixed = step('create a mixed order with one unconfigured line', fn () => Db::callOut('sp_sales_order_create', [
+    $admin, $customer, null, $gstin, $due, 'WHATSAPP', null,
+    json_encode([['itemId' => $fg, 'qty' => 5, 'rate' => 40], ['itemId' => $noBom, 'qty' => 5, 'rate' => 40]]),
+])[0]);
+refuses('a mixed order cannot confirm with a missing BOM', fn () => Db::call('sp_sales_order_confirm', [$admin, $mixed, 'WHATSAPP', null]), "NO-BOM-$tag");
+check('the blocked order has no work orders or reservations',
+    one('SELECT status FROM sales_orders WHERE id = ?', [$mixed]) === 'DRAFT'
+    && (int) one('SELECT COUNT(*) FROM work_orders WHERE sales_order_id = ?', [$mixed]) === 0
+    && (int) one('SELECT COUNT(*) FROM stock_reservations WHERE sales_order_id = ?', [$mixed]) === 0);
+
+$manualWo = step('create a manual work order for the unconfigured product', fn () => Db::callOut('sp_work_order_create', [$admin, null, $noBom, 5, null])[0]);
+$manualJob = step('create its job card', fn () => Db::callOut('sp_job_card_create', [$admin, $manualWo, $ws, null, null])[0]);
+refuses('production cannot post output without a BOM', fn () => Db::call('sp_production_log', [$admin, $manualJob, 'METERS', 5]), "bill of materials");
+check('blocked output creates no stock or production', stock($noBom) === 0.0
+    && num(one('SELECT produced_qty FROM work_orders WHERE id = ?', [$manualWo])) === 0.0);
+
+$legacyBom = Db::pdo()->prepare('INSERT INTO boms (name, fg_item_id, output_qty) VALUES (?, ?, 100)');
+$legacyBom->execute(["Legacy empty BOM $tag", $noBom]);
+refuses('a legacy BOM with no ingredients also blocks confirmation', fn () => Db::call('sp_sales_order_confirm', [$admin, $mixed, 'WHATSAPP', null]), "NO-BOM-$tag");
+
 // 500 m needs 5 * (500/100) / (1 - 0.025) = 25.641 kg
 $orderA = step('create order A (500 m @ 40)', fn () => Db::callOut('sp_sales_order_create', [
     $admin, $customer, null, $gstin, $due, 'WHATSAPP', null, json_encode([['itemId' => $fg, 'qty' => 500, 'rate' => 40]]),
@@ -135,6 +158,12 @@ check('order A is CONFIRMED', ($conf['status'] ?? '') === 'CONFIRMED', (string) 
 $wo = one('SELECT id FROM work_orders WHERE sales_order_id = ?', [$orderA]);
 check('confirm created one work order', is_string($wo) && $wo !== '');
 check('confirm reserved 25.64 kg', abs(num(one("SELECT SUM(quantity) FROM stock_reservations WHERE sales_order_id = ? AND status = 'RESERVED'", [$orderA])) - 25.641) < 0.01);
+
+$freeJobWo = step('create an unrelated work order for the same product', fn () => Db::callOut('sp_work_order_create', [$admin, null, $fg, 100, null])[0]);
+$freeJob = step('create its job card', fn () => Db::callOut('sp_job_card_create', [$admin, $freeJobWo, $ws, null, null])[0]);
+refuses('unrelated production cannot use material reserved for order A',
+    fn () => Db::call('sp_production_log', [$admin, $freeJob, 'METERS', 100]), 'reservations for other orders');
+check('rejected consumption leaves raw and finished stock unchanged', stock($rm) === 30.0 && stock($fg) === 0.0);
 
 refuses('OVERSELL: confirming order B is refused', fn () => Db::call('sp_sales_order_confirm', [$admin, $orderB, 'WHATSAPP', null]), 'Strict Hard Gate');
 check('order B stayed DRAFT', one('SELECT status FROM sales_orders WHERE id = ?', [$orderB]) === 'DRAFT');
@@ -173,19 +202,35 @@ echo "\n== Quality\n";
 $fgBatch = (string) one('SELECT fg_batch_number FROM work_orders WHERE id = ?', [$wo]);
 check('production named an FG batch on the work order', $fgBatch !== '', 'empty');
 check('FG batch holds 500 m', num(one('SELECT quantity FROM batches WHERE batch_number = ?', [$fgBatch])) === 500.0);
+$fgBatchId = one('SELECT id FROM batches WHERE batch_number = ?', [$fgBatch]);
+$pack = fn ($quantity) => Db::callOut('sp_delivery_note_create_and_pack', [
+    $admin, $orderA, null, json_encode([['batchId' => $fgBatchId, 'cartonCount' => 1, 'qtyPerCarton' => $quantity]]),
+])[0];
+refuses('packing is blocked until QC passes the batch', fn () => $pack(10), 'QC must pass');
+check('failed packing creates no delivery note', (int) one('SELECT COUNT(*) FROM delivery_notes WHERE sales_order_id = ?', [$orderA]) === 0);
 step('QC pass', fn () => Db::callOut('sp_qc_quick_submit', [$admin, $orderA, 'PASS', json_encode(['pinSize' => 4.02])])[0]);
 check('QC report stored for the batch', (int) one('SELECT COUNT(*) FROM quality_inspections WHERE batch_number = ? AND status = ?', [$fgBatch, 'PASS']) === 1);
 
 echo "\n== Pack and dispatch\n";
-$c1 = step('serialise carton 1 (250 m)', fn () => Db::row('sp_carton_quick_serialize', [$admin, $orderA, 250, null]));
-$c2 = step('serialise carton 2 (250 m)', fn () => Db::row('sp_carton_quick_serialize', [$admin, $orderA, 250, null]));
+$c1 = step('serialise carton 1 (150 m)', fn () => Db::row('sp_carton_quick_serialize', [$admin, $orderA, 150, null]));
+$c2 = step('serialise carton 2 (150 m)', fn () => Db::row('sp_carton_quick_serialize', [$admin, $orderA, 150, null]));
+refuses('packing counts cartons already allocated to a note', fn () => $pack(201), 'Not enough finished-goods stock');
 if ($c1 && $c2) {
+    step('QC puts the packed batch on hold', fn () => Db::callOut('sp_qc_quick_submit', [$admin, $orderA, 'REJECT', '{}']));
+    refuses('loading rechecks batch release', fn () => Db::row('sp_dispatch_scan', [$admin, $c1['carton_code'], 0, null]), 'QC must pass');
+    check('blocked scan leaves inventory and carton unchanged', stock($fg) === 500.0
+        && (int) one('SELECT scanned FROM carton_labels WHERE carton_code = ?', [$c1['carton_code']]) === 0);
+    step('QC releases the batch again', fn () => Db::callOut('sp_qc_quick_submit', [$admin, $orderA, 'PASS', '{}']));
     $s1 = step('scan carton 1', fn () => Db::row('sp_dispatch_scan', [$admin, $c1['carton_code'], 0, null]));
     check('not complete after first scan', (int) ($s1['is_complete'] ?? 1) === 0);
     refuses('DOUBLE SCAN is refused', fn () => Db::call('sp_dispatch_scan', [$admin, $c1['carton_code'], 0, null]), 'ALREADY_SCANNED');
-    check('stock fell by one carton only', stock($fg) === 250.0, 'got ' . stock($fg));
+    check('stock fell by one carton only', stock($fg) === 350.0, 'got ' . stock($fg));
     $s2 = step('scan carton 2', fn () => Db::row('sp_dispatch_scan', [$admin, $c2['carton_code'], 0, null]));
     check('complete after last scan', (int) ($s2['is_complete'] ?? 0) === 1);
+    check('partial shipment leaves order open', one('SELECT status FROM sales_orders WHERE id = ?', [$orderA]) === 'READY_TO_DISPATCH');
+    $secondNote = step('pack the remaining 200 m on a new note', fn () => $pack(200));
+    $lastCarton = one('SELECT carton_code FROM carton_labels WHERE delivery_note_id = ?', [$secondNote]);
+    step('load the final shipment', fn () => Db::row('sp_dispatch_scan', [$admin, $lastCarton, 0, null]));
     check('order A is DISPATCHED', one('SELECT status FROM sales_orders WHERE id = ?', [$orderA]) === 'DISPATCHED');
     check('finished goods stock is 0', stock($fg) === 0.0, 'got ' . stock($fg));
 }

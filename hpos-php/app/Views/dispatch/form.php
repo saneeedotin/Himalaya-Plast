@@ -11,9 +11,16 @@ $line = static function (array $l, array $batches): string {
 <section class="card">
   <?php if (!empty($error)): ?><div class="alert alert-error" role="alert"><?= e($error) ?></div><?php endif; ?>
   <p class="muted">Creates a delivery note and one serial-numbered carton label per carton. Nothing leaves stock until each carton is scanned at the gate.</p>
+  <form method="get" action="<?= e(url('/dispatch/new')) ?>">
+    <?= select_field('order', 'Sales order', $row['order_id'] ?? '', $orders, ['blank' => 'Choose...', 'required' => true]) ?>
+    <button class="btn" type="submit">Show available batches</button>
+  </form>
+  <?php if (isset($orders[$row['order_id']]) && !$batches): ?>
+    <p>No QC-passed batches with unpacked stock are available for this order.</p>
+  <?php elseif ($batches): ?>
   <form method="post" action="<?= e(url('/dispatch')) ?>">
     <?= App\Core\Csrf::field() ?>
-    <?= select_field('order_id', 'Sales order', $row['order_id'] ?? '', $orders, ['blank' => 'Choose...', 'required' => true, 'empty' => ['/orders/new', 'Create an order']]) ?>
+    <input type="hidden" name="order_id" value="<?= e($row['order_id']) ?>">
     <h2>Batches</h2>
     <div id="pack-lines"><?php foreach ($lines as $l) { echo $line($l, $batches); } ?></div>
     <template id="pack-line-template"><?= $line(['batch_id' => '', 'carton_count' => '', 'qty_per_carton' => ''], $batches) ?></template>
@@ -23,4 +30,5 @@ $line = static function (array $l, array $batches): string {
       <a class="btn" href="<?= e(url('/dispatch')) ?>">Cancel</a>
     </div>
   </form>
+  <?php endif; ?>
 </section>

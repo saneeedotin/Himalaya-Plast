@@ -16,7 +16,9 @@ final class BomController extends Controller
 
     public function create(): void
     {
-        $this->render('boms/form', $this->formData(null, ['output_qty' => '100', 'scrap_percent' => '2.5'], [], ['title' => 'New BOM']));
+        $item = $_GET['item'] ?? '';
+        $row = ['fg_item_id' => is_string($item) ? $item : '', 'output_qty' => '100', 'scrap_percent' => '2.5'];
+        $this->render('boms/form', $this->formData(null, $row, [], ['title' => 'New BOM']));
     }
 
     public function store(): void

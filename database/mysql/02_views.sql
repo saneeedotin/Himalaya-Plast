@@ -53,6 +53,29 @@ FROM stock_ledger_entries l
 JOIN items i ON i.id = l.item_id
 LEFT JOIN batches bt ON bt.id = l.batch_id;
 
+CREATE OR REPLACE VIEW v_dispatch_batch_balance AS
+SELECT b.id AS batch_id, b.batch_number, b.item_id,
+       COALESCE((SELECT SUM(CASE
+         WHEN l.movement_type IN ('RECEIPT','PRODUCTION_OUTPUT','PRODUCTION','RECOVERY','ADJUSTMENT_IN') THEN l.quantity
+         WHEN l.movement_type IN ('CONSUMPTION','SCRAP','DISPATCH','ADJUSTMENT_OUT') THEN -l.quantity
+         ELSE 0 END) FROM stock_ledger_entries l WHERE l.batch_id = b.id), 0) AS physical_stock,
+       COALESCE((SELECT SUM(c.quantity) FROM carton_labels c
+          JOIN delivery_notes dn ON dn.id = c.delivery_note_id
+          JOIN sales_orders so ON so.id = dn.sales_order_id
+         WHERE c.batch_id = b.id AND c.scanned = 0 AND dn.status = 'DRAFT'
+           AND so.status <> 'CANCELLED'), 0) AS packed_stock,
+       (SELECT CASE WHEN q.status = 'PASS' AND NOT COALESCE(q.batch_output_qty = b.quantity,
+           q.inspected_at >= COALESCE(
+             (SELECT MAX(l.created_at) FROM stock_ledger_entries l
+               WHERE l.batch_id = b.id AND l.movement_type = 'PRODUCTION_OUTPUT'), b.created_at))
+         THEN NULL ELSE q.status END
+        FROM quality_inspections q
+         WHERE q.batch_number = b.batch_number AND q.status <> 'DRAFT'
+         ORDER BY q.inspected_at DESC, q.report_number DESC LIMIT 1) AS qc_status
+FROM batches b
+JOIN items i ON i.id = b.item_id
+WHERE b.source = 'EXTRUSION' AND i.category = 'FINISHED_GOODS';
+
 -- -----------------------------------------------------------------------------
 -- BOM + strict material gate
 --   required = order_qty / bom.output_qty * qty_per_unit / (1 - scrap_factor)

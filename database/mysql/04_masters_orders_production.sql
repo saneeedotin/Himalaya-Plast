@@ -416,6 +416,7 @@ CREATE PROCEDURE sp_sales_order_confirm(
 BEGIN
   DECLARE v_status   VARCHAR(30);
   DECLARE v_number   VARCHAR(40);
+  DECLARE v_missing_bom_code VARCHAR(60);
   DECLARE v_deficits INT DEFAULT 0;
   DECLARE v_locked   INT DEFAULT 0;
   DECLARE v_reserved INT DEFAULT 0;
@@ -433,6 +434,8 @@ BEGIN
 
   CALL sp_require_permission(p_actor, 'SalesOrders', 'update');
 
+  -- Read stock and reservations after the item locks, even if earlier reads have run.
+  SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
   START TRANSACTION;
     SELECT status, order_number INTO v_status, v_number
       FROM sales_orders WHERE id = p_order_id FOR UPDATE;
@@ -441,6 +444,16 @@ BEGIN
     END IF;
     IF v_status NOT IN ('DRAFT','PROFORMA_SENT') THEN
       SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Order is already confirmed or closed';
+    END IF;
+
+    SELECT MIN(i.code) INTO v_missing_bom_code
+      FROM sales_order_items soi JOIN items i ON i.id = soi.item_id
+     WHERE soi.sales_order_id = p_order_id AND i.category = 'FINISHED_GOODS'
+       AND NOT EXISTS (SELECT 1 FROM v_default_bom b JOIN bom_items bi ON bi.bom_id = b.id
+                        WHERE b.fg_item_id = i.id);
+    IF v_missing_bom_code IS NOT NULL THEN
+      SET v_msg = CONCAT('Set up a bill of materials with at least one ingredient for ', v_missing_bom_code, ' before confirming this order.');
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = v_msg;
     END IF;
 
     -- lock every raw material this order needs (serialises competing confirmations)
@@ -742,6 +755,7 @@ BEGIN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'A positive amount is required';
   END IF;
 
+  SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
   START TRANSACTION;
     IF p_job_card_id IS NULL OR p_job_card_id = '' THEN
       SELECT id INTO v_jc FROM job_cards WHERE status = 'ACTIVE' ORDER BY started_at, created_at LIMIT 1 FOR UPDATE;
@@ -756,6 +770,9 @@ BEGIN
       FROM job_cards jc JOIN work_orders wo ON wo.id = jc.work_order_id WHERE jc.id = v_jc;
 
     IF p_type = 'METERS' THEN
+      IF v_so IS NOT NULL THEN
+        SELECT id INTO v_so FROM sales_orders WHERE id = v_so FOR UPDATE;
+      END IF;
       -- lock the raw-material rows, then verify every ingredient has enough stock
       SELECT COUNT(*) INTO v_locked FROM items
        WHERE id IN (SELECT bi.rm_item_id FROM v_default_bom b JOIN bom_items bi ON bi.bom_id = b.id
@@ -768,11 +785,15 @@ BEGIN
         JOIN items i ON i.id = bi.rm_item_id
         LEFT JOIN v_stock_balance sb ON sb.item_id = bi.rm_item_id
        WHERE b.fg_item_id = v_fg
-         AND COALESCE(sb.physical_stock, 0) <
+         AND COALESCE(sb.physical_stock, 0) -
+             (SELECT COALESCE(SUM(sr.quantity), 0) FROM stock_reservations sr
+               WHERE sr.item_id = bi.rm_item_id AND sr.status = 'RESERVED'
+                 AND NOT (sr.sales_order_id <=> v_so)) <
              ROUND(bi.qty_per_unit * (p_amount / b.output_qty) / (1 - b.scrap_factor), 2)
        LIMIT 1;
       IF v_short_code IS NOT NULL THEN
-        SET v_msg = CONCAT('Strict Negative Stock Protection: insufficient stock of ', v_short_code);
+        SET v_msg = CONCAT('Strict Negative Stock Protection: not enough ', v_short_code,
+                           ' after reservations for other orders.');
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = v_msg;
       END IF;
 
@@ -784,6 +805,9 @@ BEGIN
              CONCAT('BOM consumption for +', p_amount, 'm extrusion on job card ', v_jc)
         FROM v_default_bom b JOIN bom_items bi ON bi.bom_id = b.id
        WHERE b.fg_item_id = v_fg;
+      IF ROW_COUNT() = 0 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Set up a bill of materials with at least one ingredient for this product before recording output.';
+      END IF;
 
       -- 1b. what the machine used from its own stock (material issued next to it), up to what it holds; the rest was
       --     simply taken from the store. Skipped where machine stock is not set up (table missing, error 1146).
@@ -813,6 +837,7 @@ BEGIN
       END IF;
 
       -- 3. finished-goods output, into the work order's FG batch (named here if nobody named it yet)
+      SELECT uom INTO v_fg_uom FROM items WHERE id = v_fg FOR UPDATE;
       SELECT fg_batch_number INTO v_fg_batch_no FROM work_orders WHERE id = v_wo;
       IF v_fg_batch_no IS NULL OR v_fg_batch_no = '' THEN
         CALL sp_next_doc_no('BATCH-FG', v_fg_batch_no);
@@ -823,7 +848,6 @@ BEGIN
        WHERE batch_number = v_fg_batch_no FOR UPDATE;
       IF v_fg_batch IS NULL THEN
         SET v_fg_batch = UUID();
-        SELECT uom INTO v_fg_uom FROM items WHERE id = v_fg;
         INSERT INTO batches (id, batch_number, item_id, quantity, uom, source)
         VALUES (v_fg_batch, v_fg_batch_no, v_fg, 0, v_fg_uom, 'EXTRUSION');
       ELSEIF v_fg_batch_item <> v_fg THEN
@@ -1047,16 +1071,15 @@ BEGIN
   IF p_reason = 'OTHER' AND IFNULL(TRIM(p_notes), '') = '' THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Describe the reason in the note';
   END IF;
-  SELECT uom INTO v_uom FROM items WHERE id = p_item_id;
-  IF v_uom IS NULL THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Item not found';
-  END IF;
-
   SET v_note = LEFT(CONCAT(CASE p_reason WHEN 'OPENING' THEN 'Opening stock' WHEN 'COUNT' THEN 'Stock count correction'
                                           WHEN 'DAMAGE' THEN 'Damage or loss' ELSE 'Adjustment' END,
                            IF(IFNULL(TRIM(p_notes), '') = '', '', CONCAT(': ', TRIM(p_notes)))), 500);
 
   START TRANSACTION;
+    SELECT uom INTO v_uom FROM items WHERE id = p_item_id FOR UPDATE;
+    IF v_uom IS NULL THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Item not found';
+    END IF;
     IF p_direction = 'IN' THEN
       CALL sp_next_doc_no('BATCH-ADJ', p_batch_no);
       SET v_batch = UUID();
@@ -1067,6 +1090,8 @@ BEGIN
     ELSE
       SELECT IFNULL(MAX(physical_stock), 0) INTO v_phys FROM v_stock_balance WHERE item_id = p_item_id;
       SELECT IFNULL(MAX(reserved_stock), 0) INTO v_res  FROM v_stock_reserved WHERE item_id = p_item_id;
+      SET v_res = v_res + (SELECT COALESCE(SUM(packed_stock), 0)
+                           FROM v_dispatch_batch_balance WHERE item_id = p_item_id);
       IF p_qty > v_phys - v_res THEN
         SET v_msg = CONCAT('Only ', TRIM(TRAILING '.' FROM TRIM(TRAILING '0' FROM FORMAT(GREATEST(v_phys - v_res, 0), 3))),
                            ' ', v_uom, ' is free to remove (the rest is reserved for orders or not in stock)');

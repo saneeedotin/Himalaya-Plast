@@ -99,6 +99,8 @@ try {
   Ok 'finished goods: 100 m produced' ((Stock $ids.fg) -match '^100')
   $fgBatch = [regex]::Match((Get-Page $s "/work-orders/$woId").Content, 'BATCH-FG-\d{4}-\d{5}').Value
   Ok 'finished goods: the batch exists' ($fgBatch -ne '')
+  $unreleased = Get-Page $s "/dispatch/new?order=$A"
+  Ok 'packing: unreleased batches do not appear' ($unreleased.Content -match 'No QC-passed batches' -and $unreleased.Content -notmatch $fgBatch)
 
   # quality
   $r = Get-Page $s "/orders/$A"
@@ -148,6 +150,8 @@ try {
   $r = Get-Page $s "/dispatch/$dn"
   $codes = [regex]::Matches($r.Content, '<td>(CTN-\d{4}-\d{5})</td>') | ForEach-Object { $_.Groups[1].Value }
   Ok 'delivery note: one more carton added' ($codes.Count -eq 4 -and $r.Content -match '100 m')
+  $r = Post $s "/dispatch/new?order=$A" '/dispatch' @(@('order_id', $A), @('batch_id[]', $batchId), @('carton_count[]', '1'), @('qty_per_carton[]', '1'))
+  Ok 'pack: stock already packed on another note cannot be allocated again' ($r.StatusCode -eq 422 -and $r.Content -match 'Not enough finished-goods stock')
   Post $s "/dispatch/$dn" "/dispatch/$dn/cartons" @(@('quantity', '10'), @('carton_code', 'bad*code')) | Out-Null
   Ok 'carton code with a character Code 39 cannot hold is refused' ((Flash-Of (Get-Page $s "/dispatch/$dn").Content) -match 'letters, digits')
   Post $s "/dispatch/$dn" "/dispatch/$dn/cartons" @(@('quantity', '0'), @('carton_code', '')) | Out-Null
@@ -192,13 +196,7 @@ try {
 
   # dispatching goods that are not in stock
   $r = Post $s '/dispatch/new' '/dispatch' @(@('order_id', $A), @('batch_id[]', $batchId), @('carton_count[]', '1'), @('qty_per_carton[]', '50'))
-  Ok 'pack: a second note is created on request' ($r.StatusCode -eq 303) "$($r.StatusCode)"
-  $dn2 = Id $r.Location
-  $code2 = [regex]::Match((Get-Page $s "/dispatch/$dn2").Content, '<td>(CTN-\d{4}-\d{5})</td>').Groups[1].Value
-  $r = Post $s '/scan/dispatch' '/scan/dispatch' @(, @('carton_code', $code2))
-  Ok 'OVER-DISPATCH: a carton with no stock behind it is refused' ($r.StatusCode -eq 409 -and $r.Content -match 'Not enough finished-goods stock')
-  Post $s "/dispatch/$dn2" "/dispatch/$dn2/load" @(, @('all', '1')) | Out-Null
-  Ok 'OVER-DISPATCH: loading it from the delivery note is refused too, naming the carton' ((Flash-Of (Get-Page $s "/dispatch/$dn2").Content) -match "Stopped at $code2.*Not enough finished-goods stock")
+  Ok 'pack: a dispatched order cannot be packed again' ($r.StatusCode -eq 422 -and $r.Content -match 'Choose an open, confirmed order to pack')
 
   # roles
   $page = (Get-Page $s '/users/new').Content

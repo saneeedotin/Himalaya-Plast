@@ -187,8 +187,13 @@ BEGIN
     LEFT JOIN users u ON u.id = s.confirmed_by_id
    WHERE s.id = p_id;
 
-  SELECT soi.id, soi.item_id, i.code, i.name, i.uom, soi.qty, soi.rate, soi.amount
-    FROM sales_order_items soi JOIN items i ON i.id = soi.item_id WHERE soi.sales_order_id = p_id;
+  SELECT soi.id, soi.item_id, i.code, i.name, i.uom, soi.qty, soi.rate, soi.amount,
+         b.id AS default_bom_id,
+         (i.category = 'FINISHED_GOODS' AND NOT EXISTS
+           (SELECT 1 FROM bom_items bi WHERE bi.bom_id = b.id)) AS missing_bom
+    FROM sales_order_items soi JOIN items i ON i.id = soi.item_id
+    LEFT JOIN v_default_bom b ON b.fg_item_id = i.id
+   WHERE soi.sales_order_id = p_id;
 
   SELECT rm_item_id, rm_code, rm_name, rm_uom, ROUND(required_qty,2) AS required_qty,
          ROUND(physical_stock,2) AS physical_stock, ROUND(reserved_by_others,2) AS reserved_stock,
@@ -326,6 +331,18 @@ CREATE PROCEDURE sp_qc_list(IN p_actor CHAR(36), IN p_status VARCHAR(20))
 BEGIN
   CALL sp_require_permission(p_actor, 'QC', 'read');
   SELECT * FROM quality_inspections WHERE p_status IS NULL OR status = p_status ORDER BY inspected_at DESC LIMIT 200;
+END $$
+
+DROP PROCEDURE IF EXISTS sp_dispatch_packable_batches $$
+CREATE PROCEDURE sp_dispatch_packable_batches(IN p_actor CHAR(36), IN p_order_id CHAR(36))
+BEGIN
+  CALL sp_require_permission(p_actor, 'Dispatch', 'create');
+  SELECT b.batch_id AS id, b.batch_number, i.name AS item_name, i.uom,
+         b.physical_stock - b.packed_stock AS quantity
+    FROM v_dispatch_batch_balance b JOIN items i ON i.id = b.item_id
+   WHERE b.qc_status = 'PASS' AND b.physical_stock > b.packed_stock
+     AND EXISTS (SELECT 1 FROM sales_order_items WHERE sales_order_id = p_order_id AND item_id = b.item_id)
+   ORDER BY b.batch_number;
 END $$
 
 DROP PROCEDURE IF EXISTS sp_delivery_note_list $$

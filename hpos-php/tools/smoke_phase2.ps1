@@ -39,6 +39,21 @@ try {
   $r = Post $s '/orders/new' '/orders' (Order-Pairs $cust '' @(, @($fg, '500', '40')))
   Ok 'order: missing delivery date is refused' ($r.StatusCode -eq 422 -and $r.Content -match 'delivery date')
 
+  $r = Post $s '/items/new' '/items' @(@('code', "NB$tag"), @('name', "No recipe $tag"), @('category', 'FINISHED_GOODS'), @('uom', 'Meter'))
+  $noBom = Id $r.Location
+  $r = Post $s '/orders/new' '/orders' (Order-Pairs $cust $future @(@($fg, '5', '40'), @($noBom, '5', '40')))
+  $mixed = Id $r.Location
+  $r = Get-Page $s "/orders/$mixed"
+  Ok 'mixed order: names the unconfigured item, keeps proforma and hides confirmation' ($r.Content -match "NB$tag No recipe $tag" -and $r.Content -match 'with at least one ingredient' -and $r.Content -notmatch 'Confirm order' -and $r.Content -match 'Mark proforma sent')
+  $bomPath = "/boms/new?item=$noBom"
+  Ok 'mixed order: links to recipe setup for its item' ($r.Content.Contains($bomPath))
+  $r = Get-Page $s $bomPath
+  Ok 'recipe setup: the order item is preselected' ($r.Content -match ('value="' + $noBom + '" selected'))
+  $r = Post $s $bomPath '/boms' @(@('name', "BOM NB$tag"), @('fg_item_id', $noBom), @('output_qty', '100'), @('scrap_percent', '2.5'), @('rm_item_id[]', $rm), @('qty_per_unit[]', '5'))
+  Ok 'recipe setup: saves the preselected item' ($r.StatusCode -eq 303 -and $r.Location -match '/boms/[0-9a-f-]{36}') $r.StatusCode
+  $r = Get-Page $s "/orders/$mixed"
+  Ok 'mixed order: recipe blocker clears after setup and stock shortage is shown' ($r.Content -notmatch 'with at least one ingredient' -and $r.Content -match 'not enough raw material')
+
   # order A: 500 m needs 25.64 kg and there is no stock yet
   $r = Post $s '/orders/new' '/orders' (Order-Pairs $cust $future @(, @($fg, '500', '40')) 'first order')
   Ok 'order A: create' ($r.StatusCode -eq 303 -and $r.Location -match '/orders/[0-9a-f-]{36}') $r.Location

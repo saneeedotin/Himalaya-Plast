@@ -40,13 +40,20 @@ $dock = array_values(array_filter([
   <div class="sidebar-nav">
     <?php foreach ($nav as $group):
         $visible = array_values(array_filter($group['items'], static fn (array $i): bool => $i['perm'] === null || can($i['perm'][0], $i['perm'][1])));
-        if (!$visible) { continue; } ?>
-      <?php if ($group['group'] !== null): ?><p class="nav-group"><?= e($group['group']) ?></p><?php endif; ?>
+        if (!$visible) { continue; }
+        $collapsed = !empty($group['collapsed']); ?>
+      <?php if ($collapsed): ?>
+        <details<?= array_filter($visible, $isActive) ? ' open' : '' ?>>
+          <summary class="nav-group"><?= e($group['group']) ?></summary>
+      <?php elseif ($group['group'] !== null): ?>
+        <p class="nav-group"><?= e($group['group']) ?></p>
+      <?php endif; ?>
       <ul>
       <?php foreach ($visible as $item): $active = $isActive($item); ?>
         <li><a href="<?= e(url($item['path'])) ?>"<?= $active ? ' class="active" aria-current="page"' : '' ?>><?= icon($item['icon'] ?? 'box') ?><span><?= e($item['label']) ?></span></a></li>
       <?php endforeach; ?>
       </ul>
+      <?php if ($collapsed): ?></details><?php endif; ?>
     <?php endforeach; ?>
   </div>
   <?php if ($user): ?>

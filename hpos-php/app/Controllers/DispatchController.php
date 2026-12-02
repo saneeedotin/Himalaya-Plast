@@ -17,7 +17,8 @@ final class DispatchController extends Controller
 
     public function create(): void
     {
-        $this->render('dispatch/form', $this->formData(['order_id' => (string) ($_GET['order'] ?? '')], []));
+        $order = $_GET['order'] ?? '';
+        $this->render('dispatch/form', $this->formData(['order_id' => is_string($order) ? $order : ''], []));
     }
 
     /** Pack finished batches into serial-numbered cartons on a new delivery note. */
@@ -83,7 +84,7 @@ final class DispatchController extends Controller
         if ($code !== '' && !\App\Core\Barcode::canEncode($code)) {
             throw new AppError('A carton code can use letters, digits, spaces, dash and dot only.');
         }
-        Db::row('sp_carton_quick_serialize', [$this->uid(), $dn['sales_order_id'], $qty, $code ?: null]);
+        Db::row('sp_carton_serialize', [$this->uid(), $dn['sales_order_id'], $dn['id'], $qty, $code ?: null]);
         Flash::success('Carton added.');
         redirect('/dispatch/' . $p['id']);
     }
@@ -184,8 +185,10 @@ final class DispatchController extends Controller
             }
         }
         $batches = [];
-        foreach (Db::rows('sp_batch_list', [$this->uid(), 'EXTRUSION']) as $b) {
-            $batches[$b['id']] = $b['batch_number'] . ' - ' . $b['item_name'] . ' (' . trim_zeros($b['quantity']) . ' ' . $b['uom'] . ')';
+        if (isset($orders[$row['order_id']])) {
+            foreach (Db::rows('sp_dispatch_packable_batches', [$this->uid(), $row['order_id']]) as $b) {
+                $batches[$b['id']] = $b['batch_number'] . ' - ' . $b['item_name'] . ' (' . trim_zeros($b['quantity']) . ' ' . $b['uom'] . ' unpacked)';
+            }
         }
         return ['title' => 'Pack and create delivery note', 'row' => $row, 'orders' => $orders, 'batches' => $batches, 'lines' => $lines ?: [['batch_id' => '', 'carton_count' => '', 'qty_per_carton' => '']]];
     }

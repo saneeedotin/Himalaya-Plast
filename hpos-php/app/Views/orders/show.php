@@ -5,6 +5,7 @@
  */
 $id = $order['id'];
 $canUpdate = can('SalesOrders', 'update');
+$missingBoms = array_column(array_filter($lines, static fn (array $line): bool => !empty($line['missing_bom'])), null, 'item_id');
 $started = (float) $order['produced_qty'] > 0; ?>
 <div class="page-head">
   <h1><?= e($order['order_number']) ?> <?= status_pill($order['status']) ?><?= (int) $order['is_overdue'] === 1 ? ' ' . pill('Overdue', 'fail') : '' ?></h1>
@@ -53,10 +54,25 @@ $started = (float) $order['produced_qty'] > 0; ?>
 </div>
 
 <h2>Raw material check</h2>
-<?php if (!$material): ?>
-  <p class="muted">None of the items on this order has a bill of materials, so there is nothing to check or reserve.
-    <?php if (can('BOMs', 'create')): ?><a href="<?= e(url('/boms/new')) ?>">Add a BOM</a>.<?php endif; ?></p>
-<?php else: ?>
+<?php if ($missingBoms): ?>
+  <div class="alert alert-error" role="alert">
+    <p>These products need a bill of materials with at least one ingredient before the order can be confirmed.</p>
+    <ul>
+      <?php foreach ($missingBoms as $line): ?>
+        <li><?= e($line['code'] . ' ' . $line['name']) ?>
+          <?php if ($line['default_bom_id'] && can('BOMs', 'update')): ?>
+            <a href="<?= e(url('/boms/' . $line['default_bom_id'] . '/edit')) ?>">Add ingredients</a>
+          <?php elseif (!$line['default_bom_id'] && can('BOMs', 'create')): ?>
+            <a href="<?= e(url('/boms/new?item=' . rawurlencode($line['item_id']))) ?>">Create bill of materials</a>
+          <?php endif; ?>
+        </li>
+      <?php endforeach; ?>
+    </ul>
+  </div>
+<?php elseif (!$material): ?>
+  <p class="muted">There are no raw materials to reserve for this order.</p>
+<?php endif; ?>
+<?php if ($material): ?>
 <div class="card flush">
 <table class="table">
   <thead><tr><th>Raw material</th><th class="num">Needed</th><th class="num">In stock</th><th class="num">Reserved for others</th><th class="num">Available</th><th class="num">Short by</th><th>Status</th></tr></thead>
@@ -82,7 +98,9 @@ $started = (float) $order['produced_qty'] > 0; ?>
 <?php if ($editable && $canUpdate): ?>
 <h2>Confirm</h2>
 <section class="card">
-  <?php if ($hasDeficit): ?>
+  <?php if ($missingBoms): ?>
+    <p class="muted">Resolve the recipes listed above to make confirmation available.</p>
+  <?php elseif ($hasDeficit): ?>
     <div class="alert alert-error" role="alert">There is not enough raw material to confirm this order. Order what is missing first.</div>
     <?php if (can('PurchaseOrders', 'create')): ?>
       <?= action_form("/orders/$id/shortage-po", 'Create purchase order for the shortage', null, 'btn btn-primary') ?>

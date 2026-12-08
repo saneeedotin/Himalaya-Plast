@@ -3,7 +3,7 @@ $labels = App\Controllers\LedgerController::BUCKETS;
 $total = array_sum(array_map(static fn (array $r): float => (float) $r['outstanding'], $rows)); ?>
 <div class="page-head">
   <h1>Receivables</h1>
-  <a class="btn" href="<?= e(url('/invoices')) ?>">Sales invoices</a>
+  <a class="btn" href="<?= e(url('/invoices')) ?>">Invoice history</a>
 </div>
 <section class="card">
   <dl class="facts">

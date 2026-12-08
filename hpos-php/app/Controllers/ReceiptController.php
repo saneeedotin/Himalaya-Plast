@@ -3,22 +3,62 @@ declare(strict_types=1);
 
 namespace App\Controllers;
 
+use App\Core\AppError;
 use App\Core\Db;
 use App\Core\Flash;
 
 /** Goods-receipt notes (GRN). Submitting one books the stock and closes its purchase order. */
 final class ReceiptController extends Controller
 {
-    public function index(): void
+    public function receive(): void
     {
-        $this->render('receipts/index', ['title' => 'Goods receipts', 'receipts' => Db::rows('sp_grn_list', [$this->uid()])]);
+        $order = $this->str('purchase_order_id');
+        if ($order === '') {
+            throw new AppError('Choose the purchase order.');
+        }
+        $uploads = $_FILES['photos'] ?? [];
+        $errors = $uploads['error'] ?? [];
+        if (!is_array($errors) || !$errors || count($errors) > 3) {
+            throw new AppError('Add between one and three receipt photos.');
+        }
+
+        $photos = [];
+        $fileInfo = new \finfo(FILEINFO_MIME_TYPE);
+        foreach ($errors as $i => $error) {
+            $path = $uploads['tmp_name'][$i];
+            if ($error !== UPLOAD_ERR_OK || !is_uploaded_file($path) || $uploads['size'][$i] > 2 * 1024 * 1024) {
+                throw new AppError('Each photo must upload successfully and be 2 MB or smaller.');
+            }
+            $mime = $fileInfo->file($path);
+            $data = file_get_contents($path);
+            if (!in_array($mime, ['image/jpeg', 'image/png', 'image/webp'], true) || !$data || getimagesizefromstring($data) === false) {
+                throw new AppError('Choose a JPEG, PNG or WebP photo.');
+            }
+            $photos[] = ['mime' => $mime, 'data' => base64_encode($data)];
+        }
+
+        $id = Db::callOut('sp_grn_record', [$this->uid(), $order, null, json_encode($photos, JSON_THROW_ON_ERROR)])[0];
+        Flash::success('Materials received. Photos and stock entries are saved on the receipt.');
+        redirect('/receipts/' . $id);
     }
 
     public function show(array $p): void
     {
         $sets = Db::call('sp_grn_get', [$this->uid(), $p['id']]);
         $grn = $this->must($sets[0][0] ?? null);
-        $this->render('receipts/show', ['title' => $grn['receipt_number'], 'grn' => $grn, 'lines' => $sets[1] ?? []]);
+        $this->render('receipts/show', [
+            'title' => $grn['receipt_number'], 'grn' => $grn, 'lines' => $sets[1] ?? [],
+            'photos' => Db::rows('sp_receipt_photo_list', [$this->uid(), $p['id']]),
+        ]);
+    }
+
+    public function photo(array $p): void
+    {
+        $photo = $this->must(Db::row('sp_receipt_photo_get', [$this->uid(), $p['id'], $p['photo']]));
+        header('Content-Type: ' . $photo['mime']);
+        header('X-Content-Type-Options: nosniff');
+        header('Cache-Control: private, no-store');
+        echo $photo['photo_data'];
     }
 
     public function submit(array $p): void

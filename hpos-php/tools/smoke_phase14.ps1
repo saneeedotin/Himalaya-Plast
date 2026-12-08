@@ -18,7 +18,7 @@ try {
   foreach ($p in '/deadlines', '/deadlines?show=all') { $r = Get-Page $s $p; Ok "GET $p" ($r.StatusCode -eq 200 -and $r.Content -notmatch 'Something went wrong') "$($r.StatusCode)" }
   $r = Get-Page $s '/deadlines'
   Ok 'menu: Deadlines is under Sales' ($r.Content -match '>Deadlines<')
-  Ok 'deadlines: counts and the explanation that it never changes a date' ($r.Content -match 'Will miss the date' -and $r.Content -match 'No slack' -and $r.Content -match 'never changes a delivery date')
+  Ok 'deadlines: counts and an explanation of the estimates' ($r.Content -match 'Will miss the date' -and $r.Content -match 'No slack' -and $r.Content -match 'How deadline estimates work' -and $r.Content -match 'delivery date stays as entered on the order')
   Ok 'deadlines: late orders are listed with the reason' ($r.Content -match 'pill pill-fail">Will miss the date<' -and $r.Content -match 'm a day')
   $all = Get-Page $s '/deadlines?show=all'
   Ok 'deadlines: the All tab also lists orders that are on track and made' ($all.Content -match 'pill pill-ok">On track<' -and $all.Content -match 'pill pill-ok">Made<')

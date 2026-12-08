@@ -1,10 +1,9 @@
 <?php /** @var list<array> $invoices @var ?string $status */
 $statuses = App\Controllers\InvoiceController::STATUSES; ?>
 <div class="page-head">
-  <h1>Sales invoices</h1>
+  <h1>Invoice history</h1>
   <div class="head-actions">
     <a class="btn" href="<?= e(url('/receivables')) ?>">Receivables</a>
-    <?php if (can('Accounts', 'create')): ?><a class="btn btn-primary" href="<?= e(url('/invoices/new')) ?>">New invoice</a><?php endif; ?>
   </div>
 </div>
 <nav class="tabs" aria-label="Status">

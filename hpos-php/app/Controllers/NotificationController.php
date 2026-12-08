@@ -21,7 +21,7 @@ final class NotificationController extends Controller
         $this->runAlertsIfDue();
         $show = ($_GET['show'] ?? '') === 'all' ? 'all' : 'open';
         $rows = Db::rows('sp_notification_list', [$this->uid(), 200]);
-        $this->render('notifications/index', ['title' => 'Notifications', 'rows' => $rows, 'show' => $show]);
+        $this->render('notifications/index', ['title' => 'Notifications', 'rows' => $rows, 'show' => $show, 'pushPreview' => Push::dryRun()]);
     }
 
     public function setStatus(array $p): void

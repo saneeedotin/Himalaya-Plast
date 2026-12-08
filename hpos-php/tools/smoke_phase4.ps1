@@ -11,6 +11,22 @@ function Po-Pairs($supplier, $lines) {
   , $p
 }
 
+function Receive-WithPhoto($session, $po, [switch]$Invalid) {
+  $form = Get-Page $session "/stock/receive?po=$po"
+  $token = [regex]::Match($form.Content, 'name="_csrf" value="([a-f0-9]+)"').Groups[1].Value
+  $photo = [Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN50AAAAASUVORK5CYII=')
+  if ($Invalid) { $photo = [Text.Encoding]::UTF8.GetBytes('This file is not a photo.') }
+  $body = [Net.Http.MultipartFormDataContent]::new()
+  $body.Add([Net.Http.StringContent]::new($token), '_csrf')
+  $body.Add([Net.Http.StringContent]::new($po), 'purchase_order_id')
+  $body.Add([Net.Http.ByteArrayContent]::new($photo), 'photos[]', 'receipt.png')
+  try {
+    Wrap ($session.PostAsync("$base/receipts", $body).GetAwaiter().GetResult())
+  } finally {
+    $body.Dispose()
+  }
+}
+
 Start-Dev
 try {
   $tag = -join ((65..90) | Get-Random -Count 5 | ForEach-Object { [char]$_ }); $t = $tag.ToLower()
@@ -54,29 +70,31 @@ try {
   Post $s "/purchase-orders/$po1" "/purchase-orders/$po1/status" @(, @('status', 'RECEIVED')) | Out-Null
   Ok 'PO 1: RECEIVED cannot be set by hand' ((Flash-Of (Get-Page $s "/purchase-orders/$po1").Content) -match 'cannot be set here')
 
-  # goods receipt: nothing moves until it is submitted
-  $r = Post $s "/purchase-orders/$po1" "/purchase-orders/$po1/receipt" @()
-  Ok 'GRN: drafted from the order' ($r.StatusCode -eq 303 -and $r.Location -match '/receipts/[0-9a-f-]{36}'); $grn = Id $r.Location
-  $r = Get-Page $s "/receipts/$grn"
-  Ok 'GRN: draft shows the line and a Submit button' ($r.Content -match 'Draft' -and $r.Content -match "RM$tag" -and $r.Content -match 'Submit and book stock')
-  Ok 'GRN: stock is still 0 before it is submitted' ((Stock $ids.rm) -match '^0')
-  $r = Post $s "/receipts/$grn" "/receipts/$grn/submit" @()
-  Ok 'GRN: submit' ($r.StatusCode -eq 303)
+  # Goods receipts are posted from Receive materials with a photo.
+  $r = Get-Page $s "/stock/receive?po=$po1"
+  Ok 'receiving combines both workflows and preselects the purchase order' ($r.Content -match 'Without a purchase order' -and $r.Content -match "value=`"$po1`" selected")
+  Post $s '/stock/receive' '/receipts' @(@('purchase_order_id', $po1)) | Out-Null
+  Ok 'missing photos leave stock at zero' ((Flash-Of (Get-Page $s '/stock/receive').Content) -match 'receipt photos' -and (Stock $ids.rm) -match '^0')
+  $r = Receive-WithPhoto $s $po1 -Invalid
+  Ok 'invalid photo leaves the purchase order and stock untouched' ($r.StatusCode -eq 303 -and (Get-Page $s "/purchase-orders/$po1").Content -match 'Submitted' -and (Stock $ids.rm) -match '^0')
+  $r = Receive-WithPhoto $s $po1
+  Ok 'GRN: posted from the order with a photo' ($r.StatusCode -eq 303 -and $r.Location -match '/receipts/[0-9a-f-]{36}'); $grn = Id $r.Location
   $r = Get-Page $s "/receipts/$grn"
   Ok 'GRN: submitted with a batch number' ($r.Content -match 'Submitted' -and $r.Content -match 'BATCH-GRN-\d{4}-\d{5}-01')
+  $photoPath = [regex]::Match($r.Content, "/receipts/$grn/photos/[0-9a-f-]{36}").Value
+  $photoResponse = $s.GetAsync("$base$photoPath").GetAwaiter().GetResult()
+  Ok 'GRN: the original photo can be opened' ($photoPath -ne '' -and [int]$photoResponse.StatusCode -eq 200 -and $photoResponse.Content.Headers.ContentType.MediaType -eq 'image/png')
   Ok 'GRN: stock is now 40' ((Stock $ids.rm) -match '^40')
   Ok 'GRN: the purchase order is Closed' ((Get-Page $s "/purchase-orders/$po1").Content -match 'Closed')
-  Post $s "/receipts/$grn" "/receipts/$grn/submit" @() | Out-Null
-  Ok 'GRN: submitting twice is refused' ((Flash-Of (Get-Page $s "/receipts/$grn").Content) -match 'already submitted')
-  Ok 'GRN: listed' ((Get-Page $s '/receipts').Content -match 'GRN-\d{4}-\d{5}')
+  $r = Receive-WithPhoto $s $po1
+  Ok 'GRN: posting twice leaves stock at 40' ($r.StatusCode -eq 303 -and $r.Location -notmatch "/receipts/[0-9a-f-]{36}" -and (Stock $ids.rm) -match '^40')
+  Post $s "/purchase-orders/$po1" "/purchase-orders/$po1/status" @(, @('status', 'SUBMITTED')) | Out-Null
+  Ok 'an old submit request cannot reopen a received order' ((Flash-Of (Get-Page $s "/purchase-orders/$po1").Content) -match 'status has changed')
+  Ok 'GRN: listed' ((Get-Page $s '/stock/receive').Content -match 'GRN-\d{4}-\d{5}')
 
-  # receive everything in one go (scrap-test material)
-  $r = Post $s '/purchase-orders/new' '/purchase-orders' (Po-Pairs $sup @(, @($ids.rs, '10', '50'))); $po2 = Id $r.Location
-  $r = Post $s "/purchase-orders/$po2" "/purchase-orders/$po2/receive" @()
-  Ok 'PO 2: receive everything' ($r.StatusCode -eq 303 -and (Get-Page $s "/purchase-orders/$po2").Content -match 'Received')
-  Ok 'PO 2: stock is 10' ((Stock $ids.rs) -match '^10')
-  Post $s "/purchase-orders/$po2" "/purchase-orders/$po2/receive" @() | Out-Null
-  Ok 'PO 2: receiving twice is refused' ((Flash-Of (Get-Page $s "/purchase-orders/$po2").Content) -match 'already received')
+  # Receive a separate loose lot for the scrap tests.
+  Post $s '/stock/receive' '/stock/receive' @(@('item_code', "RS$tag"), @('bags', '1'), @('qty', '10')) | Out-Null
+  Ok 'loose materials: stock is 10' ((Stock $ids.rs) -match '^10')
   $r = Post $s '/purchase-orders/new' '/purchase-orders' (Po-Pairs $sup @(, @($ids.rm, '5', '100'))); $po3 = Id $r.Location
   $r = Post $s "/purchase-orders/$po3" "/purchase-orders/$po3/delete" @()
   Ok 'PO 3: a draft can be deleted' ($r.StatusCode -eq 303 -and (Get-Page $s "/purchase-orders/$po3").StatusCode -eq 404)
@@ -94,6 +112,8 @@ try {
   $board = (Get-Page $s '/shop-floor').Content
   $card = ($board -split '<section class="card floor-card">') | Where-Object { $_ -match "WS$tag" } | Select-Object -First 1
   $jc = [regex]::Match($card, '/job-cards/([0-9a-f-]{36})/status').Groups[1].Value
+  $today = (Get-Date).ToString('yyyy-MM-dd')
+  Post $s "/job-cards/$jc/plan" "/job-cards/$jc/plan" @(@('workstation_id', $ws), @('planned_start', $today), @('planned_end', $today)) | Out-Null
   Post $s '/shop-floor' "/job-cards/$jc/status" @(@('status', 'ACTIVE'), @('back', '/shop-floor')) | Out-Null
   Post $s '/shop-floor' '/production/log' @(@('job_card_id', $jc), @('type', 'METERS'), @('amount', '100'), @('back', '/shop-floor')) | Out-Null
   Ok 'finished goods: 100 m produced' ((Stock $ids.fg) -match '^100')
@@ -143,6 +163,9 @@ try {
   Ok 'pack: 3000 cartons is refused' ($r.StatusCode -eq 422)
   $r = Post $s '/dispatch/new' '/dispatch' @(@('order_id', $A), @('batch_id[]', $batchId), @('carton_count[]', '3'), @('qty_per_carton[]', '30'))
   Ok 'pack: 3 cartons of 30 m' ($r.StatusCode -eq 303 -and $r.Location -match '/dispatch/[0-9a-f-]{36}'); $dn = Id $r.Location
+  $plan = Get-Page $s '/planning'
+  Ok 'planning shows the batch inspection and order dispatch progress' ($plan.StatusCode -eq 200 -and $plan.Content -match "/quality/$qcId" -and $plan.Content -match "/dispatch\?order=$A" -and $plan.Content -match '0 of 1 delivery notes sent')
+  Ok 'the planning dispatch link filters notes by order' ((Get-Page $s "/dispatch?order=$A").Content -match "/dispatch/$dn")
   $r = Get-Page $s "/dispatch/$dn"
   $codes = [regex]::Matches($r.Content, '<td>(CTN-\d{4}-\d{5})</td>') | ForEach-Object { $_.Groups[1].Value }
   Ok 'delivery note: three serial-numbered cartons, none scanned' ($codes.Count -eq 3 -and $r.Content -match '0 / 3' -and $r.Content -match 'Draft')
@@ -206,8 +229,7 @@ try {
   $store = (Sign-In "store.$t@test.local" 'Role-Test-Pass-1').Session
   Ok 'Store: can read purchase orders' ((Get-Page $store '/purchase-orders').StatusCode -eq 200)
   Ok 'Store: cannot create one (403)' ((Get-Page $store '/purchase-orders/new').StatusCode -eq 403)
-  $r = Post $store "/purchase-orders/$po1" "/purchase-orders/$po1/receive" @()
-  Ok 'Store: may receive goods (update right), already received here so the DB refuses' ($r.StatusCode -eq 303)
+  Ok 'Store: may receive goods and view the receipt photo' ((Get-Page $store '/stock/receive').StatusCode -eq 200 -and [int]$store.GetAsync("$base$photoPath").GetAwaiter().GetResult().StatusCode -eq 200)
   Ok 'Store: no access to quality or dispatch' ((Get-Page $store '/quality').StatusCode -eq 403 -and (Get-Page $store '/dispatch').StatusCode -eq 403)
 
   $qcu = (Sign-In "qc.$t@test.local" 'Role-Test-Pass-1').Session
@@ -230,11 +252,12 @@ try {
   Ok 'Operator: no quality, no dispatch, no purchasing' ((Get-Page $op '/quality').StatusCode -eq 403 -and (Get-Page $op '/dispatch').StatusCode -eq 403 -and (Get-Page $op '/purchase-orders').StatusCode -eq 403)
   $r = Post $op '/scan/dispatch' '/scan/dispatch' @(, @('carton_code', $codes[0]))
   Ok 'Operator: dispatch scan is 403' ($r.StatusCode -eq 403)
+  Ok 'Operator: receipt photos are forbidden' ((Get-Page $op $photoPath).StatusCode -eq 403)
 
   $acct = (Sign-In "acct.$t@test.local" 'Role-Test-Pass-1').Session
   $r = Get-Page $acct "/purchase-orders/$po1"
-  Ok 'Accounts: can read a purchase order but sees no action buttons' ($r.StatusCode -eq 200 -and $r.Content -notmatch 'Receive everything' -and $r.Content -notmatch 'Submit to supplier')
-  $r = Post $acct "/purchase-orders/$po1" "/purchase-orders/$po1/receive" @()
+  Ok 'Accounts: can read a purchase order but sees no order actions' ($r.StatusCode -eq 200 -and $r.Content -notmatch '/stock/receive\?po=' -and $r.Content -notmatch 'Submit to supplier')
+  $r = Post $acct '/stock/receive' '/receipts' @(@('purchase_order_id', $po1))
   Ok 'Accounts: receiving is 403' ($r.StatusCode -eq 403)
 
   $sales = (Sign-In "sales.$t@test.local" 'Role-Test-Pass-1').Session

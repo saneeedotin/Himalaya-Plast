@@ -16,7 +16,12 @@ final class View
             echo $content;
             return;
         }
-        echo self::capture('layouts/' . $layout, $data + ['content' => $content, 'title' => $data['title'] ?? 'HPOS']);
+        $help = require HPOS_ROOT . '/app/page_help.php';
+        echo self::capture('layouts/' . $layout, $data + [
+            'content' => $content,
+            'title' => $data['title'] ?? 'HPOS',
+            'pageHelp' => $help[$template] ?? null,
+        ]);
     }
 
     private static function capture(string $template, array $data): string

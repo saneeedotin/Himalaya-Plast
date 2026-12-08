@@ -29,21 +29,18 @@ return [
         ['label' => 'Suppliers',       'path' => '/suppliers',       'perm' => ['Suppliers', 'read'], 'match' => ['/leads'], 'icon' => 'truck'],
     ]],
     ['group' => 'Receiving & stock', 'items' => [
-        ['label' => 'Receive material', 'path' => '/stock/receive', 'perm' => ['Stock', 'create'], 'match' => ['/scan/receive'], 'icon' => 'scan-line'],
-        ['label' => 'Goods receipts',   'path' => '/receipts',      'perm' => ['PurchaseOrders', 'read'], 'icon' => 'clipboard-list'],
+        ['label' => 'Receive materials', 'path' => '/stock/receive', 'perm' => null, 'visible' => can('Stock', 'create') || can('PurchaseOrders', 'read'), 'match' => ['/scan/receive', '/receipts'], 'icon' => 'scan-line'],
         ['label' => 'Stock overview',   'path' => '/stock',         'perm' => ['Stock', 'read'], 'exact' => true, 'icon' => 'package'],
         ['label' => 'Batches',          'path' => '/stock/batches', 'perm' => ['Stock', 'read'], 'icon' => 'layers'],
         ['label' => 'Stock ledger',     'path' => '/stock/ledger',  'perm' => ['Stock', 'read'], 'icon' => 'book-open'],
-        ['label' => 'Adjust stock',     'path' => '/stock/adjust',  'perm' => ['Stock', 'create'], 'icon' => 'sliders'],
     ]],
     ['group' => 'Production', 'items' => [
         ['label' => 'Work orders',      'path' => '/work-orders',  'perm' => ['WorkOrders', 'read'], 'icon' => 'workflow'],
         ['label' => 'Planning board',   'path' => '/planning',     'perm' => ['WorkOrders', 'read'], 'icon' => 'calendar'],
         ['label' => 'Machine stock',    'path' => '/machine-stock', 'perm' => ['Stock', 'read'], 'icon' => 'cpu'],
-        ['label' => 'Mixing check',     'path' => '/scan/mixing',  'perm' => ['Production', 'create'], 'icon' => 'flask'],
         ['label' => 'Shop floor',       'path' => '/shop-floor',   'perm' => ['Production', 'read'], 'icon' => 'cpu'],
         ['label' => 'Downtime',         'path' => '/downtime',     'perm' => ['Production', 'read'], 'icon' => 'alert-triangle'],
-        ['label' => 'Shift handovers',  'path' => '/handovers',    'perm' => ['Production', 'read'], 'icon' => 'arrow-right-left'],
+        ['label' => 'Hourly handovers',  'path' => '/handovers',    'perm' => ['Production', 'read'], 'icon' => 'arrow-right-left'],
     ]],
     ['group' => 'Quality & dispatch', 'items' => [
         ['label' => 'QC machines',   'path' => '/quality/machines', 'perm' => ['QC', 'read'], 'icon' => 'cpu'],
@@ -52,7 +49,6 @@ return [
         ['label' => 'Dispatch',      'path' => '/dispatch',      'perm' => ['Dispatch', 'read'], 'match' => ['/scan/dispatch'], 'icon' => 'truck'],
     ]],
     ['group' => 'Billing & payments', 'items' => [
-        ['label' => 'Sales invoices',         'path' => '/invoices',          'perm' => ['Accounts', 'read'], 'icon' => 'file-spreadsheet'],
         ['label' => 'Receivables',            'path' => '/receivables',       'perm' => ['Accounts', 'read'], 'icon' => 'activity'],
         ['label' => 'Supplier bills',         'path' => '/purchase-invoices', 'perm' => ['Accounts', 'read'], 'icon' => 'receipt'],
         ['label' => 'Payables',               'path' => '/payables',          'perm' => ['Accounts', 'read'], 'icon' => 'activity'],

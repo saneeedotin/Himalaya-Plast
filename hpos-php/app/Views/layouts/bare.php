@@ -10,6 +10,7 @@
 </head>
 <body class="bare">
 <main class="bare-content">
+  <?php require __DIR__ . '/page_help.php'; ?>
   <?php foreach (App\Core\Flash::take() as $f): ?>
     <div class="alert alert-<?= e($f['type']) ?>" role="status"><?= e($f['message']) ?></div>
   <?php endforeach; ?>

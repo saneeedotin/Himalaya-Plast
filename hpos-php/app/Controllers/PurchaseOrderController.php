@@ -85,22 +85,6 @@ final class PurchaseOrderController extends Controller
         redirect('/purchase-orders/' . $p['id']);
     }
 
-    /** One click: book every line into stock as its own batch. */
-    public function receiveAll(array $p): void
-    {
-        Db::call('sp_po_receive', [$this->uid(), $p['id']]);
-        Flash::success('Everything on the purchase order was received into stock.');
-        redirect('/purchase-orders/' . $p['id']);
-    }
-
-    /** Draft goods-receipt note copied from the order lines; stock moves when it is submitted. */
-    public function createReceipt(array $p): void
-    {
-        $id = (string) Db::callOut('sp_grn_create', [$this->uid(), $p['id'], $this->dt('receipt_date'), $this->nul('notes')])[0];
-        Flash::success('Receipt note drafted. Check the quantities, then submit it to book the stock.');
-        redirect('/receipts/' . $id);
-    }
-
     private function readForm(): array
     {
         $row = ['supplier_id' => $this->str('supplier_id'), 'notes' => $this->str('notes')];
@@ -151,7 +135,7 @@ final class PurchaseOrderController extends Controller
         }
         $items = [];
         foreach (Db::rows('sp_item_list', [$this->uid(), null]) as $i) {
-            if (in_array($i['category'], ['RAW_MATERIAL', 'PACKAGING'], true)) {
+            if (in_array($i['category'], ['RAW_MATERIAL', 'PACKAGING', 'MISCELLANEOUS'], true)) {
                 $items[$i['id']] = $i['code'] . ' ' . $i['name'] . ' (' . $i['uom'] . ')';
             }
         }

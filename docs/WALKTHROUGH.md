@@ -55,39 +55,37 @@ Keep the browser at about 1280 px wide so the sidebar and tables both show.
 - Open SO-2026-00004: the delivery note, cartons and the invoice link.
 - Deadlines: every open order with metres left, the date the machines will finish it and a health badge (on track, at risk,
   late). The order page says the same in one sentence with a suggested delivery date; the date is still typed by a person.
-- Reorder watch: how often each customer orders, who is due now, who has gone quiet. **Create follow-up** is a confirm step; it
-  adds the reminder to the customer. Customer leads: a simple list (new, contacted, quoted, won, lost) that converts into a customer.
+- Reorder watch shows how often each customer orders, who is due now, and who has gone quiet. Customer leads can be converted into customers when won.
 
 **3. Inventory (2 min)**
 - Stock: raw material and finished goods, with in stock, reserved and available. PVC and plasticiser are healthy;
   carbon black is close to its minimum (47 kg free against 50); the carton box is at zero against a minimum of 100,
   which is what the low-stock tile and the alert bell are showing.
 - Stock ledger: every movement, append-only. Batches: each lot with its source.
-- Adjust stock: add opening stock or write off damage; show that removing more than the free stock is refused.
-- Stock, Receive material: no barcodes needed. Pick the raw material, the number of bags and the weight of one bag; add the
-  supplier's lot or bill number if you want, otherwise HPOS numbers the lot.
+- In Receive materials, select the item, number of bags and weight per bag for loose raw material. Enter a supplier lot or bill number to use it as the lot reference.
 - Machine stock: move 50 sacks next to a machine (**Issue to a machine**) and give back what was not used. The machine's own
   stock is used up as it makes metres; the card shows hours left and flags a machine that is nearly out.
 
 **4. Suppliers, bills of material and buying (1.5 min)**
-- Masters, Suppliers and Items. Masters, BOMs: open Gasket A101: material per 100 m and the scrap percentage.
-- Buying, Purchase orders: one received, one draft. Open one: Submit, Receive everything, or draft a goods receipt.
+- Use **Miscellaneous** under Items to add machine parts and other supplies. In Bills of materials, open Gasket A101 to see material per 100 m and the scrap percentage.
+- Submit a draft purchase order to the supplier. On delivery, open **Receive materials**, select the order and attach receipt photos. HPOS saves the photos and books the full order into stock.
 - On an order short of material, **Create shortage PO** raises the purchase order for the gap.
 - Buying advice: which raw materials to order now or soon, how many days of stock are left, and what is already on order. Tick
   the lines for one supplier and press **Create draft purchase order**; HPOS never orders by itself.
 
-**5. Production and shift handling (2.5 min)**
+**5. Production and hourly handovers (2.5 min)**
 - Production, Work orders: the plan against what is made. Open one and show the job cards and the raw material needed.
   The dispatched order's work order is Completed on its own: the last job card was completed with the full quantity made.
 - Shop floor: the big-button tablet screen. Press **+500 m** on EXT-01: stock, work order and order progress move
   together. Add scrap in kg.
 - Planning board: six machines against the next two weeks; each planned job is a bar. Click an unplanned job's **Plan** link, give
   dates, and see the bar appear; plan a second job over the same days to see the overlap warning.
+- Use **Quality and dispatch progress** on the planning board to open inspections, QC sheets and delivery notes for the planned work.
 - Checklist: on the shop-floor card press **Checklist**; tick material verification, record the air pressure, mark die change
   as not needed. The card shows "Checklist 3/8".
-- Mixing check: choose the two raw-material lots from the list; a wrong lot is named in the message.
+- Workstations show which dies are assigned to active jobs. The detail page also shows dies on recent job cards.
 - Downtime: report a stop, then **Back in service**; the history keeps the minutes.
-- Shift handovers: record a handover with scrap and notes; accept it as the next shift.
+- In Hourly handovers, select the hour and machine, then record scrap and notes. The next operator can accept the handover.
 
 **6. Quality, cartons and dispatch (1.5 min)**
 - QC machines: one row per machine with its running batch, its open sheet and whether a reading is due. **Start sheet** on a
@@ -100,7 +98,7 @@ Keep the browser at about 1280 px wide so the sidebar and tables both show.
 - Open a delivery note and tick the cartons as loaded (no scanner needed); the last one makes the order Dispatched and stock leaves.
 
 **7. Accounts and the Book Keeper (2 min)**
-- Sales invoices: open INV-2026-00001: GST split (CGST + SGST for Gujarat, IGST for other states), amount in words, print.
+- Receivables → Invoice history. Open INV-2026-00001 to see GST, amount in words and the print view.
 - Payments: record a payment against the invoice with the picker; show Part paid, then Paid.
 - Receivables (ageing) and Payables.
 - Exports: the Book Keeper CSV and the TallyPrime XML for an order.

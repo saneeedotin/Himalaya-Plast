@@ -1,10 +1,10 @@
-# HTTP smoke test for Phase 17 (What to do today): the dashboard list, a new lead showing up on it, every line's link
+# HTTP smoke test for Phase 17 (Today’s priorities): the dashboard list, a new lead showing up on it, every line's link
 # opening, and each role seeing only the lines for screens it may open.
 #   pwsh tools/smoke_phase17.ps1
 . "$PSScriptRoot\smoke_lib.ps1"
 
 function Role-Id($page, $name) { foreach ($m in [regex]::Matches($page, 'value="([0-9a-f-]{36})"[^>]*> (\w+)')) { if ($m.Groups[2].Value -eq $name) { return $m.Groups[1].Value } } }
-function Today-Block($html) { $m = [regex]::Match($html, '(?s)<h2>What to do today</h2>(.*?)<p class="muted">These are suggestions'); if ($m.Success) { $m.Groups[1].Value } else { '' } }
+function Today-Block($html) { $m = [regex]::Match($html, '(?s)<h2>Today.s priorities</h2>(.*?)<p class="muted">These are suggestions'); if ($m.Success) { $m.Groups[1].Value } else { '' } }
 
 # the lines for late orders, material, machines and quality come from the database test, so make sure there are some
 & $php "$root\tools\today_test.php" | Out-Null
@@ -16,7 +16,7 @@ try {
   $a = Sign-In $c[0] $c[1]; $s = $a.Session
   Ok 'admin login' ($a.Response.StatusCode -eq 303)
   $r = Get-Page $s '/'
-  Ok 'home: opens and has the What to do today section' ($r.StatusCode -eq 200 -and $r.Content -notmatch 'Something went wrong' -and $r.Content -match '<h2>What to do today</h2>')
+  Ok 'home: opens and has the priorities section' ($r.StatusCode -eq 200 -and $r.Content -notmatch 'Something went wrong' -and $r.Content -match '<h2>Today.s priorities</h2>')
   $block = Today-Block $r.Content
   Ok 'home: the list has lines with a coloured dot, a headline link and the names' ($block -match 'class="today-list"' -and $block -match 'class="bullet bullet-bad"' -and $block -match '<a href="[^"]+">\d+ ')
   Ok 'home: it says nothing is ordered or sent until a person does it' ($r.Content -match 'Nothing is ordered or sent until a person does it')

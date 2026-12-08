@@ -29,17 +29,9 @@ try {
   Ok 'customer: duplicate GSTIN is a readable error' ($r.StatusCode -eq 422 -and $r.Content -match 'already exists') "$($r.StatusCode)"
   $r = Get-Page $s "/customers/$cid"
   Ok 'customer: detail shows data' ($r.StatusCode -eq 200 -and $r.Content -match "Cust $tag" -and $r.Content -match $gstin)
-  $r = Post $s "/customers/$cid" "/customers/$cid/follow-ups" @(@('notes', 'Call back about rate'), @('expected_next', '2026-12-01'))
-  Ok 'follow-up: logged' ($r.StatusCode -eq 303)
-  $r = Get-Page $s "/customers/$cid"
-  Ok 'follow-up: appears on the page' ($r.Content -match 'Call back about rate')
-  $fid = [regex]::Match($r.Content, '/follow-ups/([0-9a-f-]{36})/status').Groups[1].Value
-  $r = Post $s "/customers/$cid" "/follow-ups/$fid/status" @(@('customer_id', $cid), @('status', 'COMPLETED'))
-  Ok 'follow-up: mark done' ($r.StatusCode -eq 303)
+  Ok 'customer follow-ups are retired' ($r.Content -notmatch 'Log follow-up' -and (Post $s "/customers/$cid" "/customers/$cid/follow-ups" @()).StatusCode -eq 404)
   $r = Post $s "/customers/$cid" "/customers/$cid" @(@('name', "Cust $tag Ltd"), @('gstin', $gstin))
   Ok 'customer: update' ($r.StatusCode -eq 303)
-  $r = Post $s "/customers/$cid" "/follow-ups/$fid/delete" @(, @('customer_id', $cid))
-  Ok 'follow-up: delete' ($r.StatusCode -eq 303)
 
   # suppliers and leads
   $r = Post $s '/suppliers/new' '/suppliers' @(@('name', "Sup $tag"), @('status', 'ACTIVE'))
@@ -70,6 +62,10 @@ try {
   Ok 'item: detail' ($r.StatusCode -eq 200 -and $r.Content -match "Compound $tag")
   $r = Get-Page $s '/items?category=RAW_MATERIAL'
   Ok 'item: category filter lists it' ($r.Content -match "RM$tag")
+  $r = Get-Page $s '/items/new?category=MISCELLANEOUS'
+  Ok 'miscellaneous item category is preselected' ($r.Content -match 'value="MISCELLANEOUS" selected')
+  $r = Post $s '/items/new?category=MISCELLANEOUS' '/items' @(@('code', "MISC$tag"), @('name', "Machine tool $tag"), @('category', 'MISCELLANEOUS'), @('uom', 'Nos'))
+  Ok 'miscellaneous item can be saved and listed by category' ($r.StatusCode -eq 303 -and (Get-Page $s '/items?category=MISCELLANEOUS').Content -match "MISC$tag")
   $r = Post $s '/boms/new' '/boms' @(@('name', "BOM $tag"), @('fg_item_id', $fg), @('output_qty', '100'), @('scrap_percent', '2.5'), @('rm_item_id[]', $rm), @('qty_per_unit[]', '5'))
   Ok 'bom: create' ($r.StatusCode -eq 303) "$($r.StatusCode)"
   $bid = Id (Loc $r)

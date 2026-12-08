@@ -259,10 +259,15 @@ final class Push
         return self::post($sub['endpoint'], $headers, $body);
     }
 
+    public static function dryRun(): bool
+    {
+        return (bool) getenv('HPOS_PUSH_DRY_RUN');
+    }
+
     /** PHP's own HTTPS first; where it cannot verify certificates (a bare Windows install), the curl program. */
     private static function post(string $url, array $headers, string $body): array
     {
-        if (getenv('HPOS_PUSH_DRY_RUN')) {
+        if (self::dryRun()) {
             return ['status' => 201, 'error' => ''];   // tests and demos: pretend the push service accepted it
         }
         $ctx = stream_context_create(['http' => [

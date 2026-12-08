@@ -10,10 +10,12 @@
   <dl class="facts">
     <div><dt>Status</dt><dd><?= e($ws['status']) ?></dd></div>
     <div><dt>Hourly rate</dt><dd><?= e(fmt_num($ws['hourly_rate'])) ?></dd></div>
+    <div><dt>Dies on active jobs</dt><dd><?= $activeDies ? e(implode(', ', $activeDies)) : 'None recorded' ?></dd></div>
   </dl>
 </section>
 
 <h2>Recent job cards</h2>
+<p class="muted">Assign a die when adding a job card to show it here while the job runs.</p>
 <div class="card flush">
 <table class="table">
   <thead><tr><th>Work order</th><th>Item</th><th>Status</th><th>Operator</th><th>Die</th><th>Started</th><th class="num">Good</th><th class="num">Scrap</th></tr></thead>

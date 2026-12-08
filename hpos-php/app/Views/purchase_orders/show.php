@@ -38,11 +38,11 @@ $canUpdate = can('PurchaseOrders', 'update'); ?>
     <?php if ($po['status'] === 'DRAFT'): ?>
       <form method="post" action="<?= e(url("/purchase-orders/$id/status")) ?>" class="inline"><?= App\Core\Csrf::field() ?><input type="hidden" name="status" value="SUBMITTED"><button class="btn btn-primary" type="submit">Submit to supplier</button></form>
     <?php endif; ?>
-    <form method="post" action="<?= e(url("/purchase-orders/$id/receive")) ?>" class="inline" data-confirm="Receive every line into stock now?"><?= App\Core\Csrf::field() ?><button class="btn" type="submit">Receive everything</button></form>
-    <form method="post" action="<?= e(url("/purchase-orders/$id/receipt")) ?>" class="inline"><?= App\Core\Csrf::field() ?><button class="btn" type="submit">Draft a goods receipt</button></form>
+    <?php if ($po['status'] === 'SUBMITTED'): ?>
+      <a class="btn" href="<?= e(url('/stock/receive?po=' . $id)) ?>">Receive materials</a>
+    <?php endif; ?>
     <form method="post" action="<?= e(url("/purchase-orders/$id/status")) ?>" class="inline" data-confirm="Close this purchase order without receiving?"><?= App\Core\Csrf::field() ?><input type="hidden" name="status" value="CLOSED"><button class="btn btn-quiet" type="submit">Close</button></form>
   </div>
-  <p class="hint">"Receive everything" books every line in one go. A goods receipt lets you check the quantities first; stock moves when you submit it.</p>
 </section>
 <?php endif; ?>
 

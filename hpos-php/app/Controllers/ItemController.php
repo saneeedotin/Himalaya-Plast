@@ -14,6 +14,7 @@ final class ItemController extends Controller
         'FINISHED_GOODS' => 'Finished goods',
         'PACKAGING'      => 'Packaging',
         'SCRAP'          => 'Scrap',
+        'MISCELLANEOUS'  => 'Miscellaneous',
     ];
 
     public function index(): void
@@ -29,7 +30,10 @@ final class ItemController extends Controller
 
     public function create(): void
     {
-        $this->render('items/form', ['title' => 'New item', 'item' => null, 'row' => ['category' => 'RAW_MATERIAL']]);
+        $category = (string) ($_GET['category'] ?? '');
+        $this->render('items/form', ['title' => 'New item', 'item' => null, 'row' => [
+            'category' => isset(self::CATEGORIES[$category]) ? $category : 'RAW_MATERIAL',
+        ]]);
     }
 
     public function store(): void

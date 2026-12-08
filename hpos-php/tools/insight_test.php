@@ -142,7 +142,7 @@ Db::call('sp_generate_alerts', []);
 check('running it again does not add a second open alert', (int) one("SELECT COUNT(*) FROM notifications WHERE source_type = 'CUSTOMER' AND source_id = 'reorder' AND status <> 'RESOLVED'") === 1);
 Db::callOut('sp_customer_follow_up_log', [$admin, $cOn, 'call back', null, date('Y-m-d H:i:s', strtotime('-1 hour'))]);
 Db::call('sp_generate_alerts', []);
-check('a reminder that has come due raises an alert (it never did before)', (int) one("SELECT COUNT(*) FROM notifications WHERE source_type = 'CUSTOMER' AND source_id = 'reminders' AND status <> 'RESOLVED'") === 1);
+check('retired follow-up reminders do not raise alerts', (int) one("SELECT COUNT(*) FROM notifications WHERE source_type = 'CUSTOMER' AND source_id = 'reminders' AND status <> 'RESOLVED'") === 0);
 
 echo "\n== Customer leads\n";
 $lead = step('a lead is added', fn () => Db::callOut('sp_customer_lead_save', [$admin, null, "Lead Co $tag", 'Ravi', '9811111111', 'ravi@example.com', 'Trade fair', 'NEW', date('Y-m-d H:i:s', strtotime('-1 hour')), 'asked for samples'])[0]);

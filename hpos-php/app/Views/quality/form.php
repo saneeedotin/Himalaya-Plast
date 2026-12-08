@@ -14,7 +14,7 @@ $line = static function (array $r): string {
   <form method="post" action="<?= e(url('/quality')) ?>">
     <?= App\Core\Csrf::field() ?>
     <div class="grid-2">
-      <div><?= select_field('batch_number', 'Batch', $row['batch_number'] ?? '', $batches, ['blank' => 'Choose...', 'required' => true, 'empty' => ['/stock/adjust', 'Add opening stock']]) ?></div>
+      <div><?= select_field('batch_number', 'Batch', $row['batch_number'] ?? '', $batches, ['blank' => 'Choose...', 'required' => true, 'empty' => ['/stock/receive', 'Receive materials']]) ?></div>
       <div><?= select_field('status', 'Result', $row['status'] ?? 'PASS', $statuses) ?></div>
       <div><?= field('sample_size', 'Sample size', $row['sample_size'] ?? '5', ['type' => 'number', 'step' => '1', 'min' => '1']) ?></div>
     </div>

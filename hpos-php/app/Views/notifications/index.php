@@ -1,4 +1,4 @@
-<?php /** @var list<array> $rows @var string $show */
+<?php /** @var list<array> $rows @var string $show @var bool $pushPreview */
 $prio = ['CRITICAL' => 'fail', 'ACTION_REQUIRED' => 'warn', 'UPDATE' => 'info', 'SUCCESS' => 'ok'];
 $tone = ['CRITICAL' => 'rose', 'ACTION_REQUIRED' => 'amber', 'UPDATE' => 'blue', 'SUCCESS' => 'green'];
 $ico = ['ORDER' => 'shopping-cart', 'MATERIAL' => 'package', 'MACHINE' => 'cpu', 'QC' => 'shield-check', 'FINANCE' => 'wallet', 'CUSTOMER' => 'users'];
@@ -10,6 +10,15 @@ $back = '/notifications' . ($show === 'all' ? '?show=all' : ''); ?>
   <?php if ($unread): ?><?= action_form('/notifications/read-all', 'Mark all as read', null, 'btn') ?><?php endif; ?>
 </div>
 
+<?php if ($pushPreview): ?>
+<section class="card push-card">
+  <div class="push-text">
+    <h2>Notification preview</h2>
+    <p class="muted">This demo shows alerts while HPOS is open. Background delivery is disabled.</p>
+  </div>
+  <button class="btn" type="button" data-push-preview>Preview an alert</button>
+</section>
+<?php else: ?>
 <section class="card push-card" data-push-card>
   <div class="push-text">
     <h2>Push notifications</h2>
@@ -22,6 +31,7 @@ $back = '/notifications' . ($show === 'all' ? '?show=all' : ''); ?>
     <button class="btn" type="button" data-push-disable hidden>Turn off</button>
   </div>
 </section>
+<?php endif; ?>
 
 <nav class="tabs" aria-label="Filter">
   <a href="<?= e(url('/notifications')) ?>"<?= $show === 'open' ? ' class="active" aria-current="page"' : '' ?>>Unread<?= $unread ? ' (' . count($unread) . ')' : '' ?></a>

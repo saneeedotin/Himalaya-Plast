@@ -4,9 +4,10 @@
 #   pwsh tools/smoke_phase8.ps1
 . "$PSScriptRoot\smoke_lib.ps1"
 
+function Lines($rows) { $p = @(); foreach ($l in $rows) { $p += , @('item_id[]', $l[0]); $p += , @('qty[]', $l[1]); $p += , @('rate[]', $l[2]); $p += , @('tax_rate[]', $l[3]) }; , $p }
+
 function Role-Id($page, $name) { foreach ($m in [regex]::Matches($page, 'value="([0-9a-f-]{36})"[^>]*> (\w+)')) { if ($m.Groups[2].Value -eq $name) { return $m.Groups[1].Value } } }
 function Flash-Of($html) { ([regex]::Matches($html, 'class="alert[^"]*"[^>]*>([^<]*)<') | ForEach-Object { $_.Groups[1].Value }) -join ' | ' }
-function Lines($rows) { $p = @(); foreach ($l in $rows) { $p += , @('item_id[]', $l[0]); $p += , @('qty[]', $l[1]); $p += , @('rate[]', $l[2]); $p += , @('tax_rate[]', $l[3]) }; , $p }
 function Download($session, $path) { $resp = $session.GetAsync("$base$path").GetAwaiter().GetResult(); [pscustomobject]@{ StatusCode = [int]$resp.StatusCode; Type = [string]$resp.Content.Headers.ContentType; Disposition = [string]$resp.Content.Headers.ContentDisposition; Bytes = $resp.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult() } }
 # the id of an account (by its exact name) from the chart of accounts page
 function Acct($s, $name) { $m = [regex]::Match((Get-Page $s '/books/accounts').Content, 'ledger\?account=([0-9a-f-]{36})">' + [regex]::Escape($name) + '</a>'); $m.Groups[1].Value }
@@ -109,12 +110,11 @@ try {
   foreach ($def in @(@('fg', "FG$tag", 'FINISHED_GOODS', 'Meter', "Pipe $tag"), @('rm', "RM$tag", 'RAW_MATERIAL', 'Kg', "Compound $tag"))) {
     $r = Post $s '/items/new' '/items' @(@('code', $def[1]), @('name', $def[4]), @('category', $def[2]), @('uom', $def[3]), @('hsn_code', '3917')); $ids[$def[0]] = Id $r.Location
   }
-  $r = Post $s '/invoices/new' '/invoices' @(@('order_id', ''), @('customer_id', $cust), @('invoice_date', $today), @('due_date', ''))
-  $inv = Id $r.Location
-  Post $s "/invoices/$inv" "/invoices/$inv/lines" (Lines @(, @($ids.fg, '10', '100', '18'))) | Out-Null
+  $inv = New-InvoiceFixture $cust $null $today $null
+  Set-InvoiceFixtureLines $inv $ids.fg 10 100 18
   $r = Get-Page $s "/invoices/$inv"
   Ok 'invoice: a posted invoice offers a credit note, a draft does not' ($r.Content -notmatch '>Credit note<')
-  Post $s "/invoices/$inv" "/invoices/$inv/submit" @(@('irn', ''), @('eway', '')) | Out-Null
+  Db-Call sp_sales_invoice_submit @('@admin', $inv, $null, $null) | Out-Null
   $r = Get-Page $s "/invoices/$inv"
   Ok 'invoice: posted (1,180) and now offers a credit note' ($r.Content -match '1,180.00' -and $r.Content -match '>Credit note<')
   $r = Get-Page $s "/books/ledger?account=$debtors&party=CUSTOMER:$cust"

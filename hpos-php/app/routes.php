@@ -107,7 +107,6 @@ $r->post('/machine-stock/return', [$mstock, 'giveBack'], ['perm' => ['Stock', 'c
 $r->get('/deadlines', [new DeadlineController(), 'index'], ['perm' => ['SalesOrders', 'read']]);
 $reorders = new ReorderController();
 $r->get('/reorders', [$reorders, 'index'], ['perm' => ['Customers', 'read']]);
-$r->post('/reorders/{id}/follow-up', [$reorders, 'followUp'], ['perm' => ['Customers', 'update']]);
 $cleads = new CustomerLeadController();
 $r->get('/customer-leads', [$cleads, 'index'], ['perm' => ['Customers', 'read']]);
 $r->get('/customer-leads/new', [$cleads, 'create'], ['perm' => ['Customers', 'create']]);
@@ -140,21 +139,19 @@ $r->post('/handovers', [$handovers, 'store'], ['perm' => ['Production', 'create'
 $r->post('/handovers/{id}/accept', [$handovers, 'accept'], ['perm' => ['Production', 'create']]);
 
 $scan = new ScanController();
-$r->get('/stock/receive', [$scan, 'receiveForm'], ['perm' => ['Stock', 'create']]);
+$r->get('/stock/receive', [$scan, 'receiveForm']);
 $r->post('/stock/receive', [$scan, 'receive'], ['perm' => ['Stock', 'create']]);
 $r->get('/scan/receive', [$scan, 'receiveForm'], ['perm' => ['Stock', 'create']]);
 $r->post('/scan/receive', [$scan, 'receive'], ['perm' => ['Stock', 'create']]);
-$r->get('/scan/mixing', [$scan, 'mixingForm'], ['perm' => ['Production', 'create']]);
-$r->post('/scan/mixing', [$scan, 'mixing'], ['perm' => ['Production', 'create']]);
 
 // buying, quality, dispatch
 $po = new PurchaseOrderController();
 $crud('/purchase-orders', $po, 'PurchaseOrders');
 $r->post('/purchase-orders/{id}/status', [$po, 'setStatus'], ['perm' => ['PurchaseOrders', 'update']]);
-$r->post('/purchase-orders/{id}/receive', [$po, 'receiveAll'], ['perm' => ['PurchaseOrders', 'update']]);
-$r->post('/purchase-orders/{id}/receipt', [$po, 'createReceipt'], ['perm' => ['PurchaseOrders', 'update']]);
 $grn = new ReceiptController();
-$r->get('/receipts', [$grn, 'index'], ['perm' => ['PurchaseOrders', 'read']]);
+$r->get('/receipts', [$scan, 'receiveForm'], ['perm' => ['PurchaseOrders', 'read']]);
+$r->post('/receipts', [$grn, 'receive'], ['perm' => ['PurchaseOrders', 'update']]);
+$r->get('/receipts/{id}/photos/{photo}', [$grn, 'photo'], ['perm' => ['PurchaseOrders', 'read']]);
 $r->get('/receipts/{id}', [$grn, 'show'], ['perm' => ['PurchaseOrders', 'read']]);
 $r->post('/receipts/{id}/submit', [$grn, 'submit'], ['perm' => ['PurchaseOrders', 'update']]);
 
@@ -199,8 +196,6 @@ $stock = new StockController();
 $r->get('/stock', [$stock, 'index'], ['perm' => ['Stock', 'read']]);
 $r->get('/stock/ledger', [$stock, 'ledger'], ['perm' => ['Stock', 'read']]);
 $r->get('/stock/batches', [$stock, 'batches'], ['perm' => ['Stock', 'read']]);
-$r->get('/stock/adjust', [$stock, 'adjustForm'], ['perm' => ['Stock', 'create']]);
-$r->post('/stock/adjust', [$stock, 'adjust'], ['perm' => ['Stock', 'create']]);
 
 $notes = new NotificationController();
 $r->get('/notifications', [$notes, 'index']);
@@ -218,14 +213,8 @@ $r->get('/search/suggest', [new SearchController(), 'suggest']);
 // accounts
 $inv = new InvoiceController();
 $r->get('/invoices', [$inv, 'index'], ['perm' => ['Accounts', 'read']]);
-$r->get('/invoices/new', [$inv, 'create'], ['perm' => ['Accounts', 'create']]);
-$r->post('/invoices', [$inv, 'store'], ['perm' => ['Accounts', 'create']]);
 $r->get('/invoices/{id}', [$inv, 'show'], ['perm' => ['Accounts', 'read']]);
 $r->get('/invoices/{id}/print', [$inv, 'print'], ['perm' => ['Accounts', 'read']]);
-$r->post('/invoices/{id}/lines', [$inv, 'setLines'], ['perm' => ['Accounts', 'update']]);
-$r->post('/invoices/{id}/submit', [$inv, 'submit'], ['perm' => ['Accounts', 'update']]);
-$r->post('/invoices/{id}/einvoice', [$inv, 'einvoice'], ['perm' => ['Accounts', 'update']]);
-$r->post('/invoices/{id}/cancel', [$inv, 'cancel'], ['perm' => ['Accounts', 'delete']]);
 
 $pinv = new PurchaseInvoiceController();
 $r->get('/purchase-invoices', [$pinv, 'index'], ['perm' => ['Accounts', 'read']]);
@@ -299,9 +288,6 @@ $r->post('/settings', [$settings, 'update'], ['perm' => ['users', 'update']]);
 $crud('/users', $users = new UserController(), 'users');
 $r->post('/users/{id}/password', [$users, 'resetPassword'], ['perm' => ['users', 'update']]);
 $crud('/customers', $customers = new CustomerController(), 'Customers');
-$r->post('/customers/{id}/follow-ups', [$customers, 'addFollowUp'], ['perm' => ['Customers', 'update']]);
-$r->post('/follow-ups/{id}/status', [$customers, 'followUpStatus'], ['perm' => ['Customers', 'update']]);
-$r->post('/follow-ups/{id}/delete', [$customers, 'followUpDelete'], ['perm' => ['Customers', 'update']]);
 $crud('/suppliers', new SupplierController(), 'Suppliers');
 $crud('/leads', new LeadController(), 'Suppliers');
 $crud('/items', $itemsC = new ItemController(), 'Items');

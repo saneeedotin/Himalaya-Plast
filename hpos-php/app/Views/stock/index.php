@@ -3,7 +3,6 @@ $tiers = App\Controllers\StockController::TIERS; ?>
 <div class="page-head">
   <h1>Stock</h1>
   <div class="head-actions">
-    <?php if (can('Stock', 'create')): ?><a class="btn btn-primary" href="<?= e(url('/stock/adjust')) ?>">Adjust stock</a><?php endif; ?>
     <a class="btn" href="<?= e(url('/machine-stock')) ?>">Machine stock</a>
     <a class="btn" href="<?= e(url('/stock/ledger')) ?>">Stock ledger</a>
     <a class="btn" href="<?= e(url('/stock/batches')) ?>">Batches</a>

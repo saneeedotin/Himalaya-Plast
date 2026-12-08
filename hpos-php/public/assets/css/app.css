@@ -147,8 +147,8 @@ code, pre { font-family: var(--mono); font-size: .9em; }
 .topbar .who-top { display: flex; align-items: center; gap: 12px; text-decoration: none; color: var(--text); min-width: 0; }
 .topbar .who-top .who-name { font-size: .75rem; font-weight: 700; }
 .topbar .who-top .who-role { font-size: 11px; }
-.topbar-right { margin-left: auto; display: flex; align-items: center; gap: 10px; }
-.topsearch { margin: 0; position: relative; width: 300px; }
+.topbar-right { margin-left: auto; display: flex; align-items: center; justify-content: flex-end; min-width: 0; gap: 10px; }
+.topsearch { margin: 0; position: relative; width: 300px; min-width: 0; }
 .topsearch input[type=search] {
   margin: 0; min-height: 34px; height: 34px; padding: 6px 40px 6px 14px; text-overflow: ellipsis;
   font-size: .8125rem; border-radius: 999px; background: var(--surface);
@@ -267,6 +267,21 @@ input:focus, select:focus, textarea:focus { outline: 0; box-shadow: 0 0 0 2px va
 .btn-primary:hover { background: var(--accent-hover); }
 .btn-quiet { border-color: transparent; background: none; box-shadow: none; }
 .btn-block { display: flex; width: 100%; }
+
+.page-help { position: relative; flex: none; }
+.bare-content > .page-help { width: max-content; margin: 0 0 12px auto; }
+.page-help > summary { list-style: none; min-height: 36px; padding: 6px 12px; }
+.page-help > summary::-webkit-details-marker { display: none; }
+.page-help[open] > summary { background: var(--accent-soft); color: var(--accent-ink); }
+.page-help:not([open]) > .page-help-panel { display: none; }
+.page-help-panel {
+  position: absolute; inset-inline-end: 0; top: calc(100% + 8px); z-index: 2;
+  width: min(360px, calc(100vw - 32px)); padding: 16px;
+  color: var(--text); background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius); box-shadow: 0 12px 30px rgba(15, 23, 42, .18);
+  font-size: .875rem;
+}
+.page-help-panel p { margin: 6px 0 0; color: var(--text-soft); }
 
 /* alerts, pills */
 .alert { padding: 10px 14px; border-radius: var(--radius); margin-bottom: 16px; border: 1px solid transparent; font-size: .875rem; font-weight: 500; }

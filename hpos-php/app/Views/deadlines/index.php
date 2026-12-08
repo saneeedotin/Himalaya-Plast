@@ -6,6 +6,11 @@
     <a class="btn" href="<?= e(url('/orders')) ?>">Orders</a>
   </div>
 </div>
+<details class="card">
+  <summary>How deadline estimates work</summary>
+  <p>HPOS uses planned job dates when available. Otherwise, it estimates how long the remaining metres will take using past production rates, machine and material availability, and the configured buffer. Until there is enough production history, it uses the default rate from Settings. The delivery date stays as entered on the order.</p>
+  <p><strong>On track</strong> means production is expected to finish before delivery is due. <strong>No slack</strong> means it finishes on the delivery date. <strong>Will miss the date</strong> means it finishes after delivery is due. <strong>Made</strong> means there are no metres left to produce.</p>
+</details>
 <div class="tiles">
   <div class="tile<?= $count['LATE'] > 0 ? ' tile-bad' : '' ?>"><span class="tile-label">Will miss the date</span><span class="tile-value"><?= (int) $count['LATE'] ?></span></div>
   <div class="tile<?= $count['AT_RISK'] > 0 ? ' tile-warn' : '' ?>"><span class="tile-label">No slack</span><span class="tile-value"><?= (int) $count['AT_RISK'] ?></span></div>
@@ -37,4 +42,3 @@
   </tbody>
 </table>
 </div>
-<p class="muted">For each open order HPOS uses the planning board's dates if its jobs are planned. Otherwise it divides the metres still to make by what the machines really make a day (from finished job cards; a figure in Settings is assumed until there are some), starting when raw material and a machine are free, plus a spare day. It never changes a delivery date.</p>

@@ -11,12 +11,12 @@ $stat = static function (string $label, string $value, string $note, ?string $hr
 };
 $first = explode(' ', trim((string) $user['name']))[0];
 $shortcuts = array_values(array_filter([
-    ['New order', 'Create a proforma', '/orders/new', 'shopping-cart', 'green', ['SalesOrders', 'create']],
-    ['Shop floor', 'Log metres', '/shop-floor', 'cpu', 'purple', ['Production', 'read']],
-    ['Quality', 'Inspect a batch', '/quality', 'shield-check', 'blue', ['QC', 'read']],
+    ['New sales order', 'Create a proforma', '/orders/new', 'shopping-cart', 'green', ['SalesOrders', 'create']],
+    ['Production floor', 'Log metres', '/shop-floor', 'cpu', 'purple', ['Production', 'read']],
+    ['Batch inspections', 'Inspect a batch', '/quality', 'shield-check', 'blue', ['QC', 'read']],
     ['Dispatch', 'Load cartons', '/dispatch', 'truck', 'amber', ['Dispatch', 'read']],
-    ['Receive material', 'Add raw material', '/stock/receive', 'scan-line', 'teal', ['Stock', 'create']],
-    ['Exports', 'Book Keeper, Tally', '/exports', 'download', 'rose', ['Accounts', 'read']],
+    ['Receive materials', 'Record incoming materials', '/stock/receive', 'scan-line', 'teal', can('Stock', 'create') ? ['Stock', 'create'] : ['PurchaseOrders', 'read']],
+    ['Accounting exports', 'Book Keeper, Tally', '/exports', 'download', 'rose', ['Accounts', 'read']],
 ], static fn (array $s): bool => can($s[5][0], $s[5][1])));
 ?>
 <section class="hero">
@@ -36,7 +36,7 @@ $shortcuts = array_values(array_filter([
       <?php endif; ?>
     </div>
     <div class="hero-actions">
-      <?php if (can('SalesOrders', 'create')): ?><a class="btn btn-white" href="<?= e(url('/orders/new')) ?>"><?= icon('plus') ?>New order</a><?php endif; ?>
+      <?php if (can('SalesOrders', 'create')): ?><a class="btn btn-white" href="<?= e(url('/orders/new')) ?>"><?= icon('plus') ?>New sales order</a><?php endif; ?>
       <?php if (can('Dispatch', 'read')): ?><a class="btn btn-ghost" href="<?= e(url('/dispatch')) ?>"><?= icon('truck') ?>Dispatch</a><?php endif; ?>
     </div>
   </div>
@@ -50,7 +50,7 @@ $shortcuts = array_values(array_filter([
 </div>
 <?php endif; ?>
 
-<h2>What to do today</h2>
+<h2>Today’s priorities</h2>
 <div class="card flush">
 <?php if ($todo): ?>
 <ul class="today-list">
@@ -78,7 +78,7 @@ $shortcuts = array_values(array_filter([
   <?= $stat('Needs attention', (string) ((int) $kpi['overdue_orders'] + (int) $kpi['low_stock_items'] + (int) $kpi['qc_pending']), 'overdue, low stock and QC waiting', null) ?>
 </div>
 
-<h2>Today</h2>
+<h2>Factory overview</h2>
 <div class="tiles">
   <?= $tile('Open orders', (int) $kpi['open_orders'], '/orders') ?>
   <?= $tile('In production', (int) $kpi['orders_in_production'], '/orders?status=IN_PRODUCTION') ?>
@@ -88,9 +88,9 @@ $shortcuts = array_values(array_filter([
   <?= $tile('Machines running', (int) $kpi['machines_running'], '/shop-floor') ?>
   <?= $tile('Machines down', (int) $kpi['machines_down'], '/downtime', (int) $kpi['machines_down'] > 0 ? 'bad' : '') ?>
   <?= $tile('Low-stock items', (int) $kpi['low_stock_items'], '/stock?low=1', (int) $kpi['low_stock_items'] > 0 ? 'warn' : '') ?>
-  <?= $tile('QC waiting', (int) $kpi['qc_pending'], '/quality?status=PENDING', (int) $kpi['qc_pending'] > 0 ? 'warn' : '') ?>
-  <?= $tile('Receivables', fmt_num($kpi['receivables'], 0), can('Accounts', 'read') ? '/receivables' : null) ?>
-  <?= $tile('Payables', fmt_num($kpi['payables'], 0), can('Accounts', 'read') ? '/payables' : null) ?>
+  <?= $tile('Inspections pending', (int) $kpi['qc_pending'], '/quality?status=PENDING', (int) $kpi['qc_pending'] > 0 ? 'warn' : '') ?>
+  <?= $tile('Customer balances due', fmt_num($kpi['receivables'], 0), can('Accounts', 'read') ? '/receivables' : null) ?>
+  <?= $tile('Supplier balances due', fmt_num($kpi['payables'], 0), can('Accounts', 'read') ? '/payables' : null) ?>
   <?= $tile('Unread alerts', (int) $kpi['unread_notifications'], '/notifications', (int) $kpi['unread_notifications'] > 0 ? 'warn' : '') ?>
 </div>
 <?php endif; ?>

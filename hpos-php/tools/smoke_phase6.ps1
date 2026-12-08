@@ -19,7 +19,7 @@ try {
 
   # dashboard tiles
   $homeHtml = (Get-Page $s '/').Content
-  foreach ($label in 'Open orders', 'In production', 'Overdue orders', 'Sales this month', 'Metres made today', 'Machines running', 'Machines down', 'Low-stock items', 'QC waiting', 'Receivables', 'Payables', 'Unread alerts') {
+  foreach ($label in 'Open orders', 'In production', 'Overdue orders', 'Sales this month', 'Metres made today', 'Machines running', 'Machines down', 'Low-stock items', 'Inspections pending', 'Customer balances due', 'Supplier balances due', 'Unread alerts') {
     if ($homeHtml -notmatch [regex]::Escape($label)) { Ok "home tile: $label" $false }
   }
   Ok 'home: all twelve KPI tiles are shown to the admin' ($homeHtml -match 'class="tiles"' -and ([regex]::Matches($homeHtml, 'class="tile')).Count -ge 12)
@@ -54,9 +54,9 @@ try {
   $r = Post $s '/quality/new' '/quality' @(@('batch_number', "BATCH-RM-BAG-$tag-1"), @('status', 'PENDING'), @('sample_size', '5'))
   Ok 'a PENDING inspection is saved' ($r.StatusCode -eq 303)
   $old1 = (Get-Date).AddDays(-50).ToString('yyyy-MM-dd'); $old2 = (Get-Date).AddDays(-40).ToString('yyyy-MM-dd')
-  $r = Post $s '/invoices/new' '/invoices' @(@('order_id', ''), @('customer_id', $cust), @('invoice_date', $old1), @('due_date', $old2)); $inv = Id $r.Location
-  Post $s "/invoices/$inv" "/invoices/$inv/lines" @(@('item_id[]', $ids.fg), @('qty[]', '10'), @('rate[]', '100'), @('tax_rate[]', '18')) | Out-Null
-  Post $s "/invoices/$inv" "/invoices/$inv/submit" @() | Out-Null
+  $inv = New-InvoiceFixture $cust $null $old1 $old2
+  Set-InvoiceFixtureLines $inv $ids.fg 10 100 18
+  Db-Call sp_sales_invoice_submit @('@admin', $inv, $null, $null) | Out-Null
   Run-Cron
   $r = Get-Page $s '/notifications'
   Ok 'alerts: low stock for the item is raised as CRITICAL with a link to its edit page' ($r.Content -match "Compound $tag stock low" -and $r.Content -match "/items/$($ids.rm)/edit" -and $r.Content -match 'pill-fail')
@@ -88,7 +88,7 @@ try {
 
   # live notifications and Web Push
   $r = Get-Page $s '/notifications'
-  Ok 'notifications page: has the push card and a service worker address on the page' ($r.Content -match 'data-push-card' -and $r.Content -match 'data-sw="[^"]*/sw\.js"' -and $r.Content -match 'data-bell-count')
+  Ok 'notifications page: dry run offers an in-app preview without browser registration' ($r.Content -match 'data-push-preview' -and $r.Content -notmatch 'data-push-enable' -and $r.Content -match 'data-bell-count')
   $r = Get-Page $s '/sw.js'
   Ok 'service worker: served as JavaScript and handles push and clicks' ($r.StatusCode -eq 200 -and $r.Content -match "addEventListener\('push'" -and $r.Content -match "addEventListener\('notificationclick'")
   $r = Get-Page $s '/notifications/poll'
@@ -170,17 +170,7 @@ try {
   $oph = (Get-Page $op '/').Content
   Ok 'Operator: home has no KPI tiles but still has search and alerts' ($oph -notmatch 'class="tiles"' -and $oph -match 'role="search"')
   Ok 'Operator: stock pages are allowed? (Stock scan only, no read) so 403' ((Get-Page $op '/stock').StatusCode -eq 403 -and (Get-Page $op '/stock/ledger').StatusCode -eq 403)
-  # stock adjustment
-  $r = Get-Page $s '/stock/adjust'
-  Ok 'stock adjust: the form loads and lists the items with their stock' ($r.StatusCode -eq 200 -and $r.Content -match 'Adjust stock' -and $r.Content -match "FG$tag" -and $r.Content -match 'in stock')
-  $r = Post $s '/stock/adjust' '/stock/adjust' @(@('item_id', $ids.rm), @('direction', 'IN'), @('qty', '12.5'), @('reason', 'OPENING'), @('notes', "opening $tag"))
-  Ok 'stock adjust: adding opening stock is accepted' ($r.StatusCode -eq 303 -and (Flash-Of (Get-Page $s '/stock').Content) -match 'BATCH-ADJ-')
-  Ok 'stock adjust: the lot is listed under Adjustment batches and the ledger names the reason' ((Get-Page $s '/stock/batches?source=ADJUSTMENT').Content -match 'BATCH-ADJ-' -and (Get-Page $s "/stock/ledger?item=$($ids.rm)").Content -match "Opening stock: opening $tag")
-  $r = Post $s '/stock/adjust' '/stock/adjust' @(@('item_id', $ids.rm), @('direction', 'OUT'), @('qty', '999999'), @('reason', 'COUNT'))
-  Ok 'stock adjust: removing more than the free stock is refused with the reason' ($r.StatusCode -eq 422 -and $r.Content -match 'free to remove')
-  $r = Post $s '/stock/adjust' '/stock/adjust' @(@('item_id', $ids.rm), @('direction', 'IN'), @('qty', '1'), @('reason', 'OTHER'))
-  Ok 'stock adjust: reason Other needs a note' ($r.StatusCode -eq 422 -and $r.Content -match 'Describe the reason')
-  Ok 'stock adjust: an operator is refused (no Stock create right)' ((Get-Page $op '/stock/adjust').StatusCode -eq 403 -and (Post $op '/stock/adjust' '/stock/adjust' @(@('item_id', $ids.rm), @('direction', 'IN'), @('qty', '1'), @('reason', 'OPENING'))).StatusCode -ge 400)
+  Ok 'stock adjustment is retired' ((Get-Page $s '/stock').Content -notmatch 'Adjust stock' -and (Get-Page $s '/stock/adjust').StatusCode -eq 404 -and (Post $s '/stock' '/stock/adjust' @()).StatusCode -eq 404)
   $r = Get-Page $op "/search?q=Cust+$tag"
   Ok 'Operator: searching a customer name finds nothing (no Customers right)' ($r.StatusCode -eq 200 -and $r.Content -notmatch "/customers/$cust" -and $r.Content -notmatch "/orders/$A")
   $r = Get-Page $op "/search?q=FG$tag"

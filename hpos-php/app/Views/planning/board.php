@@ -63,3 +63,41 @@ $cls = static fn (array $j): string => $j['status'] === 'COMPLETED' ? 'plan-done
 </table>
 </div>
 <p class="muted">A job is planned on the machine of its job card. To plan a new job, add a job card on its work order first. Planning is guidance for the floor; it does not stop anyone starting a job.</p>
+
+<?php if ($progress): ?>
+<h2>Quality and dispatch progress</h2>
+<div class="card flush">
+<table class="table">
+  <thead><tr><th>Machine</th><th>Job</th><?php if ($canQuality): ?><th>Quality</th><?php endif; ?><?php if ($canDispatch): ?><th>Dispatch for sales order</th><?php endif; ?></tr></thead>
+  <tbody>
+  <?php foreach ($progress as $p): ?>
+    <tr>
+      <td><?= e($p['workstation_code']) ?></td>
+      <td><?= e($p['work_order_number']) ?></td>
+      <?php if ($canQuality): ?>
+        <td>
+          <?php if ($p['inspection_id']): ?>
+            <a href="<?= e(url('/quality/' . $p['inspection_id'])) ?>"><?= $p['quality_status'] === 'REINSPECT' ? pill('Reinspection needed', 'warn') : status_pill($p['quality_status']) ?></a>
+          <?php endif; ?>
+          <?php if ($p['qc_sheet_id']): ?>
+            <a href="<?= e(url('/quality/sheets/' . $p['qc_sheet_id'])) ?>"><?= $p['qc_sheet_status'] === 'OPEN' ? 'Open QC sheet' : 'Closed QC sheet' ?></a>
+          <?php elseif (!$p['inspection_id']): ?>
+            <a href="<?= e(url('/quality/sheets?machine=' . $p['workstation_id'])) ?>">No QC recorded</a>
+          <?php endif; ?>
+        </td>
+      <?php endif; ?>
+      <?php if ($canDispatch): ?>
+        <td>
+          <?php if ($p['sales_order_id']): ?>
+            <a href="<?= e(url('/dispatch?order=' . $p['sales_order_id'])) ?>">
+              <?= (int) $p['notes_total'] === 0 ? 'No delivery notes' : (int) $p['notes_sent'] . ' of ' . (int) $p['notes_total'] . ' delivery notes sent' ?>
+            </a>
+          <?php else: ?>—<?php endif; ?>
+        </td>
+      <?php endif; ?>
+    </tr>
+  <?php endforeach; ?>
+  </tbody>
+</table>
+</div>
+<?php endif; ?>

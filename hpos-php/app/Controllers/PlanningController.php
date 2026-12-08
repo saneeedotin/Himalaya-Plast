@@ -33,10 +33,17 @@ final class PlanningController extends Controller
         foreach ($sets[0] ?? [] as $ws) {
             $rows[] = ['ws' => $ws, 'lanes' => $this->lanes($byMachine[$ws['id']] ?? [], $monday, $today)];
         }
+        $canQuality = can('QC', 'read');
+        $canDispatch = can('Dispatch', 'read');
+        $jobIds = array_column(array_merge($sets[1] ?? [], $sets[2] ?? []), 'job_card_id');
+        $progress = ($canQuality || $canDispatch) && $jobIds
+            ? Db::rows('sp_planning_progress', [$this->uid(), json_encode($jobIds, JSON_THROW_ON_ERROR)])
+            : [];
         $this->render('planning/board', [
             'title' => 'Planning board', 'days' => $days, 'rows' => $rows, 'unplanned' => $sets[2] ?? [], 'from' => $monday,
             'prev' => date('Y-m-d', strtotime("$monday -7 day")), 'next' => date('Y-m-d', strtotime("$monday +7 day")),
             'thisWeek' => $this->monday($today), 'today' => $today,
+            'progress' => $progress, 'canQuality' => $canQuality, 'canDispatch' => $canDispatch,
         ]);
     }
 

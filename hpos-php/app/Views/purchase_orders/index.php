@@ -3,7 +3,7 @@ $statuses = ['DRAFT' => 'Draft', 'SUBMITTED' => 'Submitted', 'PARTIAL' => 'Parti
 <div class="page-head">
   <h1>Purchase orders</h1>
   <div class="head-actions">
-    <a class="btn" href="<?= e(url('/receipts')) ?>">Goods receipts</a>
+    <a class="btn" href="<?= e(url('/stock/receive')) ?>">Receive materials</a>
     <?php if (can('PurchaseOrders', 'create')): ?><a class="btn btn-primary" href="<?= e(url('/purchase-orders/new')) ?>">New purchase order</a><?php endif; ?>
   </div>
 </div>

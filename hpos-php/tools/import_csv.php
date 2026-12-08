@@ -12,7 +12,7 @@ declare(strict_types=1);
  * Types and their columns (first row is the header, order does not matter, extra columns are ignored):
  *   customers  name*, gstin, email, phone                                   (existing = same name)
  *   suppliers  name*, gstin, email, phone, status (ACTIVE/INACTIVE)         (existing = same name)
- *   items      code*, name*, category* (RAW_MATERIAL, FINISHED_GOODS, PACKAGING, SCRAP), uom*,
+ *   items      code*, name*, category* (RAW_MATERIAL, FINISHED_GOODS, PACKAGING, SCRAP, MISCELLANEOUS), uom*,
  *              hsn_code, standard_cost, min_stock_level                     (existing = same code)
  *
  * Runs as the seeded admin account (admin@himalayaplast.local), or as --as=email.
@@ -25,6 +25,7 @@ if (PHP_SAPI !== 'cli') {
 
 require dirname(__DIR__) . '/app/bootstrap.php';
 
+use App\Controllers\ItemController;
 use App\Core\AppError;
 use App\Core\Db;
 
@@ -146,8 +147,8 @@ while (($raw = fgetcsv($fh, 0, $delimiter, '"', '\\')) !== false) {
             }
         } else {
             $cat = strtoupper($row['category']);
-            if (!in_array($cat, ['RAW_MATERIAL', 'FINISHED_GOODS', 'PACKAGING', 'SCRAP'], true)) {
-                throw new AppError("category '$cat' is not one of RAW_MATERIAL, FINISHED_GOODS, PACKAGING, SCRAP");
+            if (!isset(ItemController::CATEGORIES[$cat])) {
+                throw new AppError("category '$cat' is not one of " . implode(', ', array_keys(ItemController::CATEGORIES)));
             }
             foreach (['standard_cost', 'min_stock_level'] as $num) {
                 $v = $row[$num] ?? '';

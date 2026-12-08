@@ -16,7 +16,7 @@ try {
   $c = Get-Content "$root\config\dev-admin.txt"
   $a = Sign-In $c[0] $c[1]; $s = $a.Session
   Ok 'admin login' ($a.Response.StatusCode -eq 303)
-  foreach ($p in '/shop-floor', '/work-orders', '/work-orders/new', '/downtime', '/downtime?days=7', '/handovers', '/handovers/new', '/scan/receive', '/scan/mixing') {
+  foreach ($p in '/shop-floor', '/work-orders', '/work-orders/new', '/downtime', '/downtime?days=7', '/handovers', '/handovers/new', '/scan/receive') {
     $r = Get-Page $s $p; Ok "GET $p" ($r.StatusCode -eq 200 -and $r.Content -notmatch 'Something went wrong') "$($r.StatusCode)"
   }
 
@@ -31,6 +31,8 @@ try {
   Ok 'two-material BOM created' ($r.StatusCode -eq 303) "$($r.StatusCode)"
   $r = Post $s '/workstations/new' '/workstations' @(@('code', "WS$tag"), @('name', "Line $tag"), @('hourly_rate', '400'), @('status', 'IDLE'))
   $ws = Id $r.Location
+  Post $s '/dies/new' '/dies' @(@('code', "DIE$tag"), @('name', "Die $tag")) | Out-Null
+  $die = ((Db-Call sp_die_list @('@admin'))[0] | Where-Object code -EQ "DIE$tag").id
 
   # receive material by scanning
   $r = Get-Page $s '/scan/receive'
@@ -71,7 +73,7 @@ try {
   Ok 'work order: detail shows both raw materials needed' ($r.Content -match "RA$tag" -and $r.Content -match '25.64' -and $r.Content -match '5.13' -and $r.Content -match 'No job cards yet')
   $r = Post $s "/work-orders/$woId" "/work-orders/$woId/job-cards" @(@('workstation_id', ''))
   Ok 'job card: no workstation is refused' ((Flash-Of (Get-Page $s "/work-orders/$woId").Content) -match 'Choose a workstation')
-  $r = Post $s "/work-orders/$woId" "/work-orders/$woId/job-cards" @(@('workstation_id', $ws), @('assign_me', '1'))
+  $r = Post $s "/work-orders/$woId" "/work-orders/$woId/job-cards" @(@('workstation_id', $ws), @('die_id', $die), @('assign_me', '1'))
   Ok 'job card: created' ($r.StatusCode -eq 303)
   $r = Get-Page $s "/work-orders/$woId"
   Ok 'job card: queued and assigned to the admin' ($r.Content -match 'Queued' -and $r.Content -match 'Administrator')
@@ -111,23 +113,8 @@ try {
   $r = Post $s "/work-orders/$woId" "/work-orders/$woId/delete" @()
   Ok 'work order with production cannot be deleted' ((Flash-Of (Get-Page $s "/work-orders/$woId").Content) -match 'already has production')
 
-  # mixing check
-  $r = Get-Page $s "/scan/mixing?job=$jc"
-  Ok 'mixing: job card is preselected' ($r.Content -match "value=`"$jc`" selected")
-  $r = Post $s '/scan/mixing' '/scan/mixing' @(@('job_card_id', $jc), @('barcode_1', "BATCH-RM-BAG-$tag-1"), @('barcode_2', "BATCH-RM-BAG-$tag-2"))
-  Ok 'mixing: two different BOM materials match' ($r.StatusCode -eq 200 -and $r.Content -match 'Match. The lots are on the BOM')
-  $r = Post $s '/scan/mixing' '/scan/mixing' @(@('job_card_id', $jc), @('barcode_1', "BAG-$tag-1"), @('barcode_2', "BAG-$tag-2"))
-  Ok 'mixing: the bag barcode that was typed when receiving works as well as the batch number' ($r.Content -match 'Match. The lots are on the BOM')
-  $r = Post $s '/scan/mixing' '/scan/mixing' @(@('job_card_id', $jc), @('barcode_1', "BATCH-RM-BAG-$tag-1"), @('barcode_2', "BATCH-RM-BAG-$tag-1"))
-  Ok 'mixing: the same material twice is a mismatch, and says so' ($r.Content -match 'Mismatch Detected' -and $r.Content -match 'same material')
-  $r = Post $s '/scan/mixing' '/scan/mixing' @(@('job_card_id', $jc), @('barcode_1', "BATCH-RM-BAG-$tag-1"), @('barcode_2', 'NOT-A-REAL-CODE'))
-  Ok 'mixing: an unknown lot is named in the message' ($r.Content -match 'second lot' -and $r.Content -match 'NOT-A-REAL-CODE' -and $r.Content -match 'not found')
-  $r = Post $s '/scan/mixing' '/scan/mixing' @(@('job_card_id', $jc), @('barcode_1', "BATCH-RM-BAG-$tag-1"), @('barcode_2', "BATCH-RM-BAG-$tag-3"))
-  Ok 'mixing: a material that is not on the BOM is a mismatch' ($r.Content -match 'Mismatch Detected')
-  $r = Post $s '/scan/mixing' '/scan/mixing' @(@('job_card_id', $jc), @('barcode_1', "BATCH-RM-BAG-$tag-1"), @('barcode_2', 'NOT-A-REAL-CODE'))
-  Ok 'mixing: an unknown barcode is a mismatch' ($r.Content -match 'Mismatch Detected')
-  $r = Post $s '/scan/mixing' '/scan/mixing' @(@('job_card_id', $jc), @('barcode_1', "BATCH-RM-BAG-$tag-1"), @('barcode_2', ''))
-  Ok 'mixing: one lot only is refused' ((Flash-Of (Get-Page $s '/scan/mixing').Content) -match 'Choose both lots')
+  Ok 'mixing check is retired' ((Get-Page $s '/scan/mixing').StatusCode -eq 404 -and (Post $s '/shop-floor' '/scan/mixing' @()).StatusCode -eq 404)
+  Ok 'active die appears on the workstation' ((Get-Page $s "/workstations/$ws").Content -match "Dies on active jobs</dt><dd>DIE$tag")
 
   # downtime
   $card = Machine (Get-Page $s '/shop-floor').Content "WS$tag"
@@ -147,12 +134,15 @@ try {
   Ok 'downtime: closing twice is refused' ((Flash-Of (Get-Page $s '/shop-floor').Content) -match 'already closed')
 
   # handovers
-  $r = Post $s '/handovers/new' '/handovers' @(@('shift_type', 'MORNING'), @('workstation_id', $ws), @('scrap_qty', '-1'), @('notes', 'x'))
+  $hour = (Get-Date).ToString("yyyy-MM-dd'T'HH:00")
+  $r = Post $s '/handovers/new' '/handovers' @(@('hour', $hour.Replace(':00', ':15')), @('workstation_id', $ws))
+  Ok 'handover: the time must start an hour' ($r.StatusCode -eq 422 -and $r.Content -match 'start of an hour')
+  $r = Post $s '/handovers/new' '/handovers' @(@('hour', $hour), @('workstation_id', $ws), @('scrap_qty', '-1'), @('notes', 'x'))
   Ok 'handover: negative scrap is refused' ($r.StatusCode -eq 422 -and $r.Content -match 'zero or more')
-  $r = Post $s '/handovers/new' '/handovers' @(@('shift_type', 'MORNING'), @('workstation_id', $ws), @('scrap_qty', '1.5'), @('notes', "Die was cleaned $tag"))
+  $r = Post $s '/handovers/new' '/handovers' @(@('hour', $hour), @('workstation_id', $ws), @('scrap_qty', '1.5'), @('notes', "Die was cleaned $tag"))
   Ok 'handover: recorded' ($r.StatusCode -eq 303)
   $r = Get-Page $s '/handovers?status=PENDING'
-  Ok 'handover: waiting list shows it' ($r.Content -match "Die was cleaned $tag" -and $r.Content -match 'Waiting')
+  Ok 'handover: waiting list shows it' ($r.Content -match "Die was cleaned $tag" -and $r.Content -match 'Hourly' -and $r.Content -match 'Waiting')
   $hid = ([regex]::Matches($r.Content, "(?s)<tr>(?:(?!</tr>).)*Die was cleaned $tag(?:(?!</tr>).)*?/handovers/([0-9a-f-]{36})/accept"))[0].Groups[1].Value
   $r = Post $s '/handovers' "/handovers/$hid/accept" @()
   $r = Get-Page $s '/handovers?status=ACCEPTED'
@@ -189,7 +179,6 @@ try {
   Ok 'Operator: can read work orders but not create' ($r.StatusCode -eq 200 -and $r.Content -notmatch 'New work order')
   Ok 'Operator: new work order is 403' ((Get-Page $op '/work-orders/new').StatusCode -eq 403)
   Ok 'Operator: receive material is 403 (scan right is not receive right)' ((Get-Page $op '/scan/receive').StatusCode -eq 403)
-  Ok 'Operator: mixing check is allowed' ((Get-Page $op '/scan/mixing').StatusCode -eq 200)
   $r = Post $op '/shop-floor' "/job-cards/$jc/status" @(@('status', 'ACTIVE'), @('back', '/shop-floor'))
   Ok 'Operator: changing a job card status is 403' ($r.StatusCode -eq 403)
   $r = Post $op '/shop-floor' '/production/log' @(@('job_card_id', $jc), @('type', 'SCRAP'), @('amount', '0.1'), @('back', '/shop-floor'))
@@ -208,7 +197,7 @@ try {
   $r = Get-Page $prod "/work-orders/$woId"
   Ok 'Production: work order page offers add job card, status and no delete once produced' ($r.StatusCode -eq 200 -and $r.Content -match 'Add a job card' -and $r.Content -notmatch '>Delete<')
   Post $prod '/handovers' "/handovers/$hid/accept" @() | Out-Null
-  $r = Post $prod '/handovers/new' '/handovers' @(@('shift_type', 'NIGHT'), @('workstation_id', $ws), @('scrap_qty', '0'), @('notes', "Night note $tag"))
+  $r = Post $prod '/handovers/new' '/handovers' @(@('hour', $hour), @('workstation_id', $ws), @('scrap_qty', '0'), @('notes', "Night note $tag"))
   $r = Get-Page $prod '/handovers?status=PENDING'
   $hid2 = ([regex]::Matches($r.Content, "(?s)<tr>(?:(?!</tr>).)*Night note $tag(?:(?!</tr>).)*?/handovers/([0-9a-f-]{36})/accept"))[0].Groups[1].Value
   Post $s '/handovers' "/handovers/$hid2/accept" @() | Out-Null

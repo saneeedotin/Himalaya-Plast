@@ -13,7 +13,10 @@ final class WorkstationController extends Controller
 
     public function index(): void
     {
-        $this->render('workstations/index', ['title' => 'Workstations', 'workstations' => Db::rows('sp_workstation_list', [$this->uid()])]);
+        $this->render('workstations/index', [
+            'title' => 'Workstations', 'workstations' => Db::rows('sp_workstation_list', [$this->uid()]),
+            'activeDies' => $this->activeDies(),
+        ]);
     }
 
     public function create(): void
@@ -35,7 +38,19 @@ final class WorkstationController extends Controller
     {
         $sets = Db::call('sp_workstation_get', [$this->uid(), $p['id']]);
         $ws = $this->must($sets[0][0] ?? null);
-        $this->render('workstations/show', ['title' => $ws['name'], 'ws' => $ws, 'jobs' => $sets[1] ?? [], 'downtime' => $sets[2] ?? []]);
+        $this->render('workstations/show', [
+            'title' => $ws['name'], 'ws' => $ws, 'jobs' => $sets[1] ?? [], 'downtime' => $sets[2] ?? [],
+            'activeDies' => $this->activeDies()[$ws['id']] ?? [],
+        ]);
+    }
+
+    private function activeDies(): array
+    {
+        $byWorkstation = [];
+        foreach (Db::rows('sp_workstation_active_dies', [$this->uid()]) as $die) {
+            $byWorkstation[$die['workstation_id']][] = $die['code'] . ' · ' . $die['name'];
+        }
+        return $byWorkstation;
     }
 
     public function edit(array $p): void

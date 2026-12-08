@@ -124,7 +124,7 @@ function can_any_create(string $path): bool
         '/customers/new' => ['Customers', 'create'], '/suppliers/new' => ['Suppliers', 'create'], '/items/new' => ['Items', 'create'],
         '/workstations/new' => ['Workstations', 'create'], '/boms/new' => ['BOMs', 'create'], '/orders/new' => ['SalesOrders', 'create'],
         '/purchase-orders/new' => ['PurchaseOrders', 'create'], '/work-orders/new' => ['WorkOrders', 'create'],
-        '/invoices/new' => ['Accounts', 'create'], '/stock/adjust' => ['Stock', 'create'], '/dispatch/new' => ['Dispatch', 'create'],
+        '/dispatch/new' => ['Dispatch', 'create'], '/stock/receive' => ['Stock', 'create'],
     ];
     return isset($needs[$path]) ? can($needs[$path][0], $needs[$path][1]) : true;
 }

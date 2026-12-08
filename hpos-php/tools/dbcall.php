@@ -38,7 +38,8 @@ $admin = (string) (Db::row('sp_auth_get_user_by_email', [$devAdmin !== '' ? $dev
 $args = array_map(static fn ($a) => $a === '@admin' ? $admin : $a, $args);
 
 try {
-    echo json_encode(Db::call($proc, $args), JSON_UNESCAPED_UNICODE), "\n";
+    $result = ($argv[3] ?? '') === '--out' ? Db::callOut($proc, $args) : Db::call($proc, $args);
+    echo json_encode($result, JSON_UNESCAPED_UNICODE), "\n";
 } catch (Throwable $e) {
     fwrite(STDERR, $e->getMessage() . "\n");
     exit(1);

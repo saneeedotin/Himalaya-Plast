@@ -1,5 +1,5 @@
-# HTTP smoke test for Phase 12 (repeat-order tracking and customer leads): the Reorder watch list, creating a
-# follow-up on request, the customer page headline, the leads list with convert to customer, and who may do what.
+# HTTP smoke test for Phase 12 (repeat-order tracking and customer leads): the Reorder watch list,
+# the customer page headline, the leads list with convert to customer, and who may do what.
 #   pwsh tools/smoke_phase12.ps1
 . "$PSScriptRoot\smoke_lib.ps1"
 
@@ -18,21 +18,12 @@ try {
   foreach ($p in '/reorders', '/customer-leads', '/customer-leads/new', '/customers') { $r = Get-Page $s $p; Ok "GET $p" ($r.StatusCode -eq 200 -and $r.Content -notmatch 'Something went wrong') "$($r.StatusCode)" }
   $r = Get-Page $s '/reorders'
   Ok 'menu: Reorder watch and Customer leads are under Sales' ($r.Content -match '>Reorder watch<' -and $r.Content -match '>Customer leads<')
-  Ok 'reorder watch: counts, statuses and the explanation' ($r.Content -match 'Due to reorder' -and $r.Content -match 'Gone quiet' -and $r.Content -match 'Reorder soon' -and $r.Content -match 'Nothing is sent')
-  $due = [regex]::Match($r.Content, '/reorders/([0-9a-f-]{36})/follow-up').Groups[1].Value
-  Ok 'reorder watch: a Create follow-up button for a customer who is due' ($due -ne '')
-
-  # create the follow-up on request
+  Ok 'reorder watch: counts, statuses and the explanation' ($r.Content -match 'Due to reorder' -and $r.Content -match 'Gone quiet' -and $r.Content -match 'Reorder soon' )
+  $due = ((Db-Call sp_reorder_watch @('@admin'))[0] | Where-Object { $_.reorder_status -in 'DUE','QUIET' } | Select-Object -First 1).customer_id
+  Ok 'reorder watch only shows reorder estimates' ($due -ne '' -and $r.Content -notmatch 'Create follow-up')
   $page = (Get-Page $s "/customers/$due").Content
-  Ok 'customer page: the ordering pattern headline with usual gap and the button' ($page -match 'Ordering pattern' -and $page -match 'Usual gap' -and $page -match 'Expected next order' -and $page -match 'Create a reorder follow-up')
-  $r = Post $s "/customers/$due" "/reorders/$due/follow-up" @()
-  Ok 'follow-up: created only when asked, and it takes you to the customer' ($r.StatusCode -eq 303 -and $r.Location -match "/customers/$due")
-  $page = (Get-Page $s "/customers/$due").Content
-  Ok 'follow-up: the note carries the numbers and a reminder is set' ($page -match 'Reorder watch: usually orders every' -and (Flash-Of $page) -match 'Follow-up created')
-  Post $s "/customers/$due" "/reorders/$due/follow-up" @() | Out-Null
-  Ok 'follow-up: pressing it again is refused' ((Flash-Of (Get-Page $s "/customers/$due").Content) -match 'already open')
-  $r = Get-Page $s '/reorders'
-  Ok 'reorder watch: shows "Follow-up open" for that customer instead of the button' ($r.Content -notmatch "/reorders/$due/follow-up" -and $r.Content -match 'Follow-up open')
+  Ok 'customer page shows the ordering pattern without follow-up actions' ($page -match 'Ordering pattern' -and $page -match 'Usual gap' -and $page -match 'Expected next order' -and $page -notmatch 'Create a reorder follow-up')
+  Ok 'reorder follow-up route is retired' ((Post $s "/customers/$due" "/reorders/$due/follow-up" @()).StatusCode -eq 404)
   $r = Get-Page $s '/customers'
   Ok 'customer list: worked-out dates and a status pill' ($r.Content -match '\(worked out\)' -and $r.Content -match 'Due to reorder')
   $r = Get-Page $s '/notifications'
@@ -71,7 +62,7 @@ try {
   $mgr = (Sign-In "mgr.$t@test.local" 'Role-Test-Pass-1').Session
   $r = Get-Page $mgr '/reorders'
   Ok 'Manager: reads the watch list but has no Create follow-up buttons' ($r.StatusCode -eq 200 -and $r.Content -notmatch '/follow-up')
-  Ok 'Manager: adding a lead is 403, creating a follow-up is 403' ((Get-Page $mgr '/customer-leads/new').StatusCode -eq 403 -and (Post $mgr '/reorders' "/reorders/$due/follow-up" @()).StatusCode -eq 403)
+  Ok 'Manager: adding a lead is 403' ((Get-Page $mgr '/customer-leads/new').StatusCode -eq 403)
   $qc = (Sign-In "qc.$t@test.local" 'Role-Test-Pass-1').Session
   Ok 'QC: no watch list and no leads (403), no menu entry' ((Get-Page $qc '/reorders').StatusCode -eq 403 -and (Get-Page $qc '/customer-leads').StatusCode -eq 403 -and (Get-Page $qc '/').Content -notmatch '>Reorder watch<')
 } finally { Stop-Dev }

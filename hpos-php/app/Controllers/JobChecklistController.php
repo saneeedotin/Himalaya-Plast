@@ -14,7 +14,7 @@ final class JobChecklistController extends Controller
     public const STEPS = [
         'MATERIAL_VERIFY' => ['Material verification', false, 'The right raw material, lot and colour are at the machine.'],
         'MATERIAL_CHANGE' => ['Material change', true, 'If the last job ran a different material, flush and change it.'],
-        'HOPPER_LOADING' => ['Hopper loading', false, 'Material loaded and mixed as the BOM says (see the mixing check).'],
+        'HOPPER_LOADING' => ['Hopper loading', false, 'Material loaded and mixed according to the BOM.'],
         'DIE_CHANGE' => ['Die change', true, 'If this job needs a different die, fit and check it.'],
         'AIR_PRESSURE' => ['Air pressure check', false, 'Note the pressure reading, in bar.'],
         'TRIAL_PRODUCTION' => ['Trial production', false, 'A short trial run to settle the line.'],

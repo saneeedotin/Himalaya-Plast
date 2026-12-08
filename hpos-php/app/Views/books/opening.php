@@ -3,7 +3,7 @@ $blank = ['account' => '', 'debit' => '', 'credit' => '', 'party' => '', 'note' 
 <div class="page-head"><h1>Opening balances</h1><a class="btn" href="<?= e(url('/books/accounts')) ?>">Chart of accounts</a></div>
 <section class="card">
   <?php if (!empty($error)): ?><div class="alert alert-error" role="alert"><?= e($error) ?></div><?php endif; ?>
-  <p class="muted">Enter what each account held on the day you start using these books: cash, bank, what customers owed and what you owed suppliers, loans and capital. Debit what you own, credit what you owe. Anything that does not balance goes to <strong>Opening Balance Difference</strong>, so nothing is lost. Stock is not entered here: add it with Adjust stock, reason Opening.</p>
+  <p class="muted">Enter what each account held on the day you start using these books: cash, bank, what customers owed and what you owed suppliers, loans and capital. Debit what you own, credit what you owe. Anything that does not balance goes to <strong>Opening Balance Difference</strong>, so nothing is lost. Use Receive materials to record incoming raw material.</p>
   <form method="post" action="<?= e(url('/books/opening')) ?>" data-journal>
     <?= App\Core\Csrf::field() ?>
     <?= field('date', 'Balances as on', $row['date'] ?? '', ['type' => 'date', 'required' => true, 'max' => date('Y-m-d')]) ?>

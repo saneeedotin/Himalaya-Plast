@@ -29,7 +29,7 @@ if (in_array('--json', $argv, true)) {
 
 const PUBLIC_OK = ['GET /setup', 'GET /login', 'POST /login'];
 const ANY_USER_OK = [
-    'GET /', 'POST /logout', 'GET /account', 'POST /account', 'GET /account/password', 'POST /account/password',
+    'GET /', 'GET /stock/receive', 'POST /logout', 'GET /account', 'POST /account', 'GET /account/password', 'POST /account/password',
     'GET /notifications', 'GET /notifications/poll', 'POST /push/status', 'POST /push/subscribe', 'POST /push/unsubscribe', 'POST /push/test', 'POST /notifications/read-all', 'POST /notifications/{id}/status', 'GET /search', 'GET /search/suggest',
 ];
 

@@ -8,7 +8,7 @@ use App\Core\Db;
 /** Stock position, the stock ledger and batches. */
 final class StockController extends Controller
 {
-    public const TIERS = ['RAW_MATERIAL' => 'Raw material', 'FINISHED_GOODS' => 'Finished goods', 'PACKAGING' => 'Packaging', 'SCRAP' => 'Scrap'];
+    public const TIERS = ItemController::CATEGORIES;
 
     public function index(): void
     {
@@ -35,46 +35,6 @@ final class StockController extends Controller
             $items[$i['item_id']] = $i['code'] . ' ' . $i['name'];
         }
         $this->render('stock/ledger', ['title' => 'Stock ledger', 'rows' => Db::rows('sp_stock_ledger', [$this->uid(), $item, $limit]), 'items' => $items, 'item' => $item, 'limit' => $limit]);
-    }
-
-    public const REASONS = ['OPENING' => 'Opening stock', 'COUNT' => 'Stock count correction', 'DAMAGE' => 'Damage or loss', 'OTHER' => 'Other (say why in the note)'];
-
-    /** Opening stock, counted corrections, damage and loss: stock changes that are not a purchase, production or dispatch. */
-    public function adjustForm(): void
-    {
-        $this->renderAdjust(['direction' => ($_GET['direction'] ?? '') === 'OUT' ? 'OUT' : 'IN', 'item_id' => (string) ($_GET['item'] ?? ''), 'reason' => 'OPENING']);
-    }
-
-    public function adjust(): void
-    {
-        $row = ['item_id' => $this->str('item_id'), 'direction' => $this->str('direction'), 'qty' => $this->str('qty'), 'reason' => $this->str('reason'), 'notes' => $this->str('notes')];
-        $this->saving(function () use ($row) {
-            if ($row['item_id'] === '') {
-                throw new \App\Core\AppError('Choose the item.');
-            }
-            if (!is_numeric($row['qty']) || (float) $row['qty'] <= 0) {
-                throw new \App\Core\AppError('The quantity must be above zero.');
-            }
-            $out = Db::callOut('sp_stock_adjust', [$this->uid(), $row['item_id'], $row['direction'], $row['qty'], $row['reason'], $row['notes'] ?: null, client_ip()]);
-            \App\Core\Flash::success($row['direction'] === 'IN'
-                ? 'Stock added as lot ' . $out[0] . '. It shows in the stock ledger.'
-                : 'Stock removed. It shows in the stock ledger.');
-            redirect('/stock');
-        }, 'stock/adjust', $this->adjustData($row));
-    }
-
-    private function renderAdjust(array $row): void
-    {
-        $this->render('stock/adjust', $this->adjustData($row));
-    }
-
-    private function adjustData(array $row): array
-    {
-        $items = [];
-        foreach (Db::rows('sp_inventory_status', [$this->uid()]) as $i) {
-            $items[$i['item_id']] = $i['code'] . ' ' . $i['name'] . ' (' . $i['uom'] . ') - ' . trim_zeros($i['physical_stock']) . ' in stock';
-        }
-        return ['title' => 'Adjust stock', 'row' => $row, 'items' => $items, 'reasons' => self::REASONS];
     }
 
     public function batches(): void

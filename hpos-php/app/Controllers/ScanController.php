@@ -7,15 +7,35 @@ use App\Core\AppError;
 use App\Core\Db;
 use App\Core\Flash;
 
-/**
- * Receiving raw material and the mixing check. Neither needs a barcode: material is received by item, bags and weight,
- * and the mixing check picks the lots from a list. A barcode scanner still works (it just types a lot reference).
- */
+/** The receiving page and intake of raw material without a purchase order. */
 final class ScanController extends Controller
 {
     public function receiveForm(): void
     {
-        $this->render('scan/receive', $this->receiveData(['item_code' => (string) ($_GET['item'] ?? '')]));
+        $canReceive = can('Stock', 'create');
+        $canReadOrders = can('PurchaseOrders', 'read');
+        if (!$canReceive && !$canReadOrders) {
+            throw new AppError('Forbidden: you do not have access to receiving.');
+        }
+
+        $items = $orders = [];
+        if ($canReceive) {
+            foreach (Db::rows('sp_item_list', [$this->uid(), 'RAW_MATERIAL']) as $i) {
+                $items[$i['code']] = $i['code'] . ' ' . $i['name'] . ' (' . $i['uom'] . ')';
+            }
+        }
+        if ($canReadOrders && can('PurchaseOrders', 'update')) {
+            foreach (Db::rows('sp_po_list', [$this->uid()]) as $po) {
+                if ($po['status'] === 'SUBMITTED') {
+                    $orders[$po['id']] = $po['po_number'] . ' · ' . $po['supplier_name'];
+                }
+            }
+        }
+        $this->render('scan/receive', [
+            'title' => 'Receive materials', 'canReceive' => $canReceive, 'canReadOrders' => $canReadOrders,
+            'item' => (string) ($_GET['item'] ?? ''), 'order' => $this->idParam('po'), 'items' => $items, 'orders' => $orders,
+            'receipts' => $canReadOrders ? Db::rows('sp_grn_list', [$this->uid()]) : [],
+        ]);
     }
 
     /**
@@ -46,44 +66,4 @@ final class ScanController extends Controller
         redirect('/stock/receive?item=' . rawurlencode($code));
     }
 
-    public function mixingForm(): void
-    {
-        $this->render('scan/mixing', $this->mixingData(null, ['job_card_id' => (string) ($_GET['job'] ?? '')]));
-    }
-
-    public function mixing(): void
-    {
-        $row = ['job_card_id' => $this->str('job_card_id'), 'barcode_1' => $this->str('barcode_1'), 'barcode_2' => $this->str('barcode_2')];
-        if ($row['job_card_id'] === '') {
-            throw new AppError('Choose the job card.');
-        }
-        if ($row['barcode_1'] === '' || $row['barcode_2'] === '') {
-            throw new AppError('Choose both lots.');
-        }
-        $res = Db::row('sp_material_verify_mixing', [$this->uid(), $row['job_card_id'], $row['barcode_1'], $row['barcode_2']]);
-        http_response_code(200);
-        $this->render('scan/mixing', $this->mixingData($res, ['job_card_id' => $row['job_card_id']]));
-    }
-
-    private function receiveData(array $row): array
-    {
-        $items = [];
-        foreach (Db::rows('sp_item_list', [$this->uid(), 'RAW_MATERIAL']) as $i) {
-            $items[$i['code']] = $i['code'] . ' ' . $i['name'] . ' (' . $i['uom'] . ')';
-        }
-        return ['title' => 'Receive material', 'row' => $row, 'items' => $items];
-    }
-
-    private function mixingData(?array $result, array $row): array
-    {
-        $cards = [];
-        foreach (Db::rows('sp_shop_floor', [$this->uid()]) as $c) {
-            $cards[$c['job_card_id']] = $c['workstation_code'] . ' - ' . $c['work_order_number'] . ' ' . $c['fg_name'];
-        }
-        $lots = [];
-        foreach (Db::rows('sp_mixing_lot_pick', [$this->uid()]) as $l) {
-            $lots[$l['batch_number']] = $l['item_code'] . ' ' . $l['item_name'] . ' · ' . $l['batch_number'] . ' (' . trim_zeros($l['quantity']) . ' ' . $l['uom'] . ', ' . substr((string) $l['created_at'], 0, 10) . ')';
-        }
-        return ['title' => 'Mixing check', 'row' => $row, 'cards' => $cards, 'result' => $result, 'lots' => $lots];
-    }
 }

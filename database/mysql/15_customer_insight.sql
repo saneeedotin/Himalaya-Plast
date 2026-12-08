@@ -182,7 +182,7 @@ BEGIN
    WHERE source_type = 'CUSTOMER' AND source_id = 'reorder' AND status <> 'RESOLVED' AND title <> CONCAT(v_n, ' customers due to reorder');
   IF v_n > 0 THEN
     CALL sp_notify_upsert('CUSTOMER', 'reorder', 'ACTION_REQUIRED', CONCAT(v_n, ' customers due to reorder'),
-      'These customers have passed their usual gap between orders. Open Reorder watch to follow up.', '/reorders', 'Customers,SalesOrders');
+      'These customers have passed their usual gap between orders. Open Reorder watch to see them.', '/reorders', 'Customers,SalesOrders');
   END IF;
 
   -- customer leads whose follow-up date has come
@@ -194,14 +194,6 @@ BEGIN
       'Some customer leads are waiting for a call or message.', '/customer-leads', 'Customers');
   END IF;
 
-  -- customer reminders that were set and have come due (they were never acted on before)
-  SELECT COUNT(*) INTO v_n FROM customer_follow_ups WHERE reminder_status = 'PENDING' AND reminder_date IS NOT NULL AND reminder_date <= NOW();
-  UPDATE notifications SET status = 'RESOLVED'
-   WHERE source_type = 'CUSTOMER' AND source_id = 'reminders' AND status <> 'RESOLVED' AND title <> CONCAT(v_n, ' customer reminders due');
-  IF v_n > 0 THEN
-    CALL sp_notify_upsert('CUSTOMER', 'reminders', 'ACTION_REQUIRED', CONCAT(v_n, ' customer reminders due'),
-      'Follow-ups you set a reminder for are due. Open the customer to mark them done.', '/reorders', 'Customers');
-  END IF;
 END $$
 
 DELIMITER ;

@@ -179,8 +179,13 @@
   }
 
   // ---- Web Push: the card on the Notifications page -------------------------------------------------------------------
+  var preview = document.querySelector('[data-push-preview]');
   var card = document.querySelector('[data-push-card]');
-  if (card) {
+  if (preview && toast) {
+    preview.addEventListener('click', function () {
+      toast({ title: 'HPOS alert preview', message: 'New alerts appear like this while HPOS is open.', priority: 'UPDATE', url: window.location.href });
+    });
+  } else if (card) {
     var say = card.querySelector('[data-push-state]');
     var bOn = card.querySelector('[data-push-enable]');
     var bOff = card.querySelector('[data-push-disable]');
@@ -221,7 +226,6 @@
       current().then(function (sub) {
         return post(page.getAttribute('data-push-status'), { endpoint: sub ? sub.endpoint : '' }).then(function (f) {
           if (!f.available) { show('Push is not set up on this server yet (PHP openssl is needed). Ask whoever runs the server.', 'none'); return; }
-          card.setAttribute('data-push-key', f.key);
           if (sub && f.thisBrowser) { pushOn = true; show('On for this browser. You get alerts for your role even when HPOS is closed.', 'on'); }
           else { show('Off for this browser. Turn it on to get alerts for your role even when HPOS is closed.', 'off'); }
         });
@@ -233,6 +237,7 @@
         if (perm !== 'granted') { show('Permission was not given, so push stays off.', 'off'); return null; }
         return register().then(function (reg) {
           return post(page.getAttribute('data-push-status'), { endpoint: '' }).then(function (f) {
+            if (!f.available || !f.key) { throw new Error('Web Push is unavailable on this server.'); }
             return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: toBytes(f.key) });
           });
         }).then(function (sub) {
@@ -241,7 +246,14 @@
             .then(function (r) { if (!r.ok) { throw new Error(r.error || 'The server refused the subscription.'); } });
         });
       }).then(function () { refresh(); })
-        .catch(function (e) { show('Could not turn push on: ' + (e && e.message ? e.message : e), 'off'); })
+        .catch(function (e) {
+          var message = e && e.message ? e.message : String(e);
+          if ((e && e.name === 'NetworkError') || /push service/i.test(message)) {
+            show('Your browser could not register with its push service. You can retry. Alerts still appear while HPOS is open.', 'off');
+          } else {
+            show('Could not turn push on: ' + message, 'off');
+          }
+        })
         .then(function () { bOn.disabled = false; });
     });
     bOff.addEventListener('click', function () {

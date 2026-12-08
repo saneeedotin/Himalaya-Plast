@@ -5,7 +5,7 @@
     <?php if ($grn['status'] === 'DRAFT' && can('PurchaseOrders', 'update')): ?>
       <?= action_form('/receipts/' . $grn['id'] . '/submit', 'Submit and book stock', 'Book these quantities into stock?', 'btn btn-primary') ?>
     <?php endif; ?>
-    <a class="btn" href="<?= e(url('/receipts')) ?>">All receipts</a>
+    <a class="btn" href="<?= e(url('/stock/receive')) ?>">Receive materials</a>
   </div>
 </div>
 <section class="card">
@@ -16,6 +16,16 @@
   </dl>
   <?php if ($grn['notes']): ?><p class="notes"><?= nl2br(e($grn['notes'])) ?></p><?php endif; ?>
 </section>
+<?php if ($photos): ?>
+<section class="card">
+  <h2>Receipt photos</h2>
+  <ul>
+    <?php foreach ($photos as $p): ?>
+      <li><a href="<?= e(url('/receipts/' . $grn['id'] . '/photos/' . $p['id'])) ?>">View photo <?= (int) $p['position'] ?></a></li>
+    <?php endforeach; ?>
+  </ul>
+</section>
+<?php endif; ?>
 <div class="card flush">
 <table class="table">
   <thead><tr><th>Item</th><th class="num">Quantity</th><th class="num">Rate</th><th>Batch</th></tr></thead>

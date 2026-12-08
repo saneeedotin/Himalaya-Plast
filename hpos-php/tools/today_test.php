@@ -139,7 +139,7 @@ check('and is named first, with how far over', str_contains((string) $t['REORDER
 check('a customer who will reorder this week is the info line', qty($t, 'REORDER_SOON') === qty($base, 'REORDER_SOON') + 1 && $t['REORDER_SOON']['tone'] === 'info');
 check('the reorder line links to the watch list', $t['REORDER_DUE']['url'] === '/reorders');
 Db::callOut('sp_customer_follow_up_log', [$admin, $cust, 'call back', null, date('Y-m-d H:i:s', strtotime('-1 hour'))]);
-check('a reminder that has come due is a line', qty(today($admin), 'REMINDERS') === qty($base, 'REMINDERS') + 1);
+check('old follow-up reminders do not appear', !isset(today($admin)['REMINDERS']));
 $oldest = date('Y-m-d H:i:s', mktime(0, 0, random_int(0, 80000), 1, 1, 2001));
 Db::callOut('sp_customer_lead_save', [$admin, null, "Lead Today $tag", 'Ravi', '9811111111', null, 'Trade fair', 'NEW', $oldest, null]);
 Db::callOut('sp_customer_lead_save', [$admin, null, "Later Lead $tag", null, null, null, null, 'NEW', date('Y-m-d H:i:s', strtotime('+5 days')), null]);
@@ -225,12 +225,12 @@ check('QC sees the quality lines and the machine stock (it can read stock), noth
 $o = $kinds($opU);
 check('an Operator sees the machines and unplanned orders, not customers, money, buying or quality', count(array_diff($o, ['MACHINE_LOW', 'NO_JOB'])) === 0);
 $s = $kinds($salesU);
-check('Sales sees customers, leads and orders, not buying or quality', count(array_diff($s, ['REORDER_DUE', 'REORDER_SOON', 'REMINDERS', 'LEADS', 'ORDERS_LATE', 'ORDERS_RISK', 'PROFORMA', 'MACHINE_LOW', 'NO_JOB', 'DISPATCH'])) === 0
+check('Sales sees customers, leads and orders, not buying or quality', count(array_diff($s, ['REORDER_DUE', 'REORDER_SOON', 'LEADS', 'ORDERS_LATE', 'ORDERS_RISK', 'PROFORMA', 'MACHINE_LOW', 'NO_JOB', 'DISPATCH'])) === 0
     && in_array('REORDER_DUE', $s, true) && in_array('LEADS', $s, true) && in_array('ORDERS_LATE', $s, true));
 $st = $kinds($storeU);
 check('Store sees material to buy and material at the machines, not customers', in_array('MATERIAL_SOON', $st, true) && in_array('MACHINE_LOW', $st, true) && !in_array('QC_DUE', $st, true) && !in_array('REORDER_DUE', $st, true) && !in_array('LEADS', $st, true) && !in_array('QC_BAD', $st, true));
 check('Accounts sees money, orders and buying lines but nothing from the shop floor or quality', count(array_intersect($kinds($acctU), ['MACHINE_LOW', 'QC_BAD', 'QC_DUE', 'NO_JOB'])) === 0 && in_array('MATERIAL_NOW', $kinds($acctU), true), implode(',', $kinds($acctU)));
-check('the administrator sees every line this test made', count(array_diff(['REORDER_DUE', 'REORDER_SOON', 'REMINDERS', 'LEADS', 'ORDERS_LATE', 'ORDERS_RISK', 'PROFORMA', 'NO_JOB', 'DISPATCH', 'MATERIAL_SOON', 'MACHINE_LOW', 'QC_DUE'], array_keys(today($admin)))) === 0);
+check('the administrator sees every line this test made', count(array_diff(['REORDER_DUE', 'REORDER_SOON', 'LEADS', 'ORDERS_LATE', 'ORDERS_RISK', 'PROFORMA', 'NO_JOB', 'DISPATCH', 'MATERIAL_SOON', 'MACHINE_LOW', 'QC_DUE'], array_keys(today($admin)))) === 0);
 
 printf("\n%d passed, %d failed\n", $pass, $fail);
 exit($fail > 0 ? 1 : 0);

@@ -2,7 +2,7 @@
 $cats = App\Controllers\ItemController::CATEGORIES; ?>
 <div class="page-head">
   <h1>Items</h1>
-  <?php if (can('Items', 'create')): ?><a class="btn btn-primary" href="<?= e(url('/items/new')) ?>">New item</a><?php endif; ?>
+  <?php if (can('Items', 'create')): ?><a class="btn btn-primary" href="<?= e(url($category === null ? '/items/new' : '/items/new?category=' . $category)) ?>"><?= $category === 'MISCELLANEOUS' ? 'New miscellaneous item' : 'New item' ?></a><?php endif; ?>
 </div>
 <nav class="tabs" aria-label="Category">
   <a href="<?= e(url('/items')) ?>"<?= $category === null ? ' class="active" aria-current="page"' : '' ?>>All</a>

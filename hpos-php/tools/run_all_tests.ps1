@@ -32,6 +32,7 @@ Run 'PHP syntax' {
   cmd /c "exit $([int]($bad -gt 0))"   # sets the exit code the runner reads (a bare "exit" would end this whole script)
 }
 Run 'Route audit' { & $php "$root\tools\audit_routes.php" | Select-Object -Last 3 }
+Run 'Page help' { & $php "$root\tools\page_help_test.php" }
 Run 'Server check' { & $php "$root\tools\setup.php" | Select-String -Pattern 'FAIL|can run' }
 Run 'Web Push cryptography' { & $php "$root\tools\push_selftest.php" }
 if ($ConfigPath -eq '') {

@@ -6,7 +6,7 @@ no framework) in front of a MySQL database that holds every business rule as sto
 
 ```
 hpos-php/      the web app (PHP) and its command-line tools
-database/mysql/  the database: 20 SQL files, loaded in order
+database/mysql/  the database: 21 SQL files, loaded in order
 docs/          deploy guide, handover notes, permissions, demo walkthrough
 ```
 
@@ -25,7 +25,7 @@ php -S 127.0.0.1:8080 -t public tools/dev-router.php
 
 `install.php` asks for two passwords: your MySQL `root` password (to create the database) and a new password for
 the HPOS administrator (at least 10 characters). It then creates the `hpos` database, a database account that can
-only run stored procedures, loads the 20 SQL files, writes `hpos-php/config/config.php` and runs a server check.
+only run stored procedures, loads the SQL files, writes `hpos-php/config/config.php` and runs a server check.
 It stops without changing anything if the database, the config file or the account already exists.
 
 Open <http://127.0.0.1:8080/login> and sign in as `admin@himalayaplast.local` with the password you just chose.

@@ -42,3 +42,15 @@ function Summary { Write-Host "`n$global:pass passed, $global:fail failed"; exit
 
 # Calls a stored procedure through tools/dbcall.php; returns the result sets as objects.
 function Db-Call($proc, $argList) { $json = $argList | ConvertTo-Json -Compress -AsArray; $out = & $php "$root\tools\dbcall.php" $proc $json; if ($LASTEXITCODE -ne 0) { throw "dbcall $proc failed" }; $out | ConvertFrom-Json -NoEnumerate }   # -NoEnumerate: one result set with one row must stay a list of lists
+
+function New-InvoiceFixture($customer, $order, $invoiceDate, $dueDate) {
+  $json = ConvertTo-Json -InputObject @('@admin', $customer, $order, $null, $invoiceDate, $dueDate) -Compress
+  $out = & $php "$root\tools\dbcall.php" sp_sales_invoice_create $json --out
+  if ($LASTEXITCODE -ne 0) { throw 'Could not seed the historical invoice' }
+  ($out | ConvertFrom-Json -NoEnumerate)[0]
+}
+
+function Set-InvoiceFixtureLines($invoice, $item, $quantity, $rate, $taxRate) {
+  $lines = ConvertTo-Json -InputObject @(@{ itemId = $item; qty = $quantity; rate = $rate; taxRate = $taxRate }) -Compress
+  Db-Call sp_sales_invoice_set_items @('@admin', $invoice, $lines) | Out-Null
+}

@@ -39,7 +39,7 @@ $dock = array_values(array_filter([
   </a>
   <div class="sidebar-nav">
     <?php foreach ($nav as $group):
-        $visible = array_values(array_filter($group['items'], static fn (array $i): bool => $i['perm'] === null || can($i['perm'][0], $i['perm'][1])));
+        $visible = array_values(array_filter($group['items'], static fn (array $i): bool => ($i['visible'] ?? true) && ($i['perm'] === null || can($i['perm'][0], $i['perm'][1]))));
         if (!$visible) { continue; }
         $collapsed = !empty($group['collapsed']); ?>
       <?php if ($collapsed): ?>
@@ -83,15 +83,18 @@ $dock = array_values(array_filter([
         <span class="avatar avatar-lg"><?= e(initials($user['name'])) ?></span>
         <span class="who-text"><span class="who-name"><?= e($user['name']) ?></span><span class="who-role"><?= e($user['roles'] ?? '') ?></span></span>
       </a>
+      <?php endif; ?>
       <div class="topbar-right">
+        <?php if ($user): ?>
         <form class="topsearch" method="get" action="<?= e(url('/search')) ?>" role="search">
           <input type="search" name="q" placeholder="Search orders, customers, items..." aria-label="Search" maxlength="100">
           <button type="submit" aria-label="Search"><?= icon('search') ?></button>
         </form>
         <?php $unread = unread_notifications(); ?>
         <a class="icon-btn bell" href="<?= e(url('/notifications')) ?>" title="Alerts" aria-label="Notifications<?= $unread > 0 ? ', ' . $unread . ' unread' : '' ?>"><?= icon('bell') ?><span class="bell-count" data-bell-count<?= $unread > 0 ? '' : ' hidden' ?>><?= $unread > 99 ? '99+' : (int) $unread ?></span></a>
+        <?php endif; ?>
+        <?php require __DIR__ . '/page_help.php'; ?>
       </div>
-      <?php endif; ?>
     </div>
   </header>
   <main class="content">

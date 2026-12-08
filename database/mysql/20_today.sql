@@ -103,16 +103,13 @@ BEGIN
     CALL sp_today_add(55, 'QC_DUE', 'warn', v_n, 'running machine is due a QC reading', 'running machines are due a QC reading', v_l, '/quality/machines');
   END IF;
 
-  -- customers: who to call about their next order, reminders and new leads
+  -- customers: repeat-order estimates and new leads
   IF fn_can(p_actor, 'Customers', 'read') = 1 THEN
     SELECT COUNT(*) INTO v_n FROM v_customer_reorder WHERE reorder_status IN ('DUE', 'QUIET');
     SELECT GROUP_CONCAT(t.label ORDER BY t.o DESC SEPARATOR ', ') INTO v_l FROM (
       SELECT CONCAT(name, IF(days_since_last - usual_gap_days < 1, ' (due now)', CONCAT(' (', ROUND(days_since_last - usual_gap_days), ' days over)'))) AS label, days_since_last - usual_gap_days AS o
         FROM v_customer_reorder WHERE reorder_status IN ('DUE', 'QUIET') ORDER BY days_since_last - usual_gap_days DESC LIMIT 3) t;
     CALL sp_today_add(60, 'REORDER_DUE', 'warn', v_n, 'customer is due to reorder', 'customers are due to reorder', v_l, '/reorders');
-
-    SELECT COUNT(*) INTO v_n FROM customer_follow_ups WHERE reminder_status = 'PENDING' AND reminder_date IS NOT NULL AND reminder_date <= NOW();
-    CALL sp_today_add(65, 'REMINDERS', 'warn', v_n, 'customer reminder is due', 'customer reminders are due', NULL, '/customers');
 
     SELECT COUNT(*) INTO v_n FROM customer_leads WHERE status IN ('NEW', 'CONTACTED', 'QUOTED') AND next_follow_up IS NOT NULL AND next_follow_up <= NOW();
     SELECT GROUP_CONCAT(t.label ORDER BY t.o SEPARATOR ', ') INTO v_l FROM (

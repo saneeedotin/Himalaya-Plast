@@ -3,9 +3,10 @@
 #   pwsh tools/smoke_phase5.ps1
 . "$PSScriptRoot\smoke_lib.ps1"
 
+function Lines($rows) { $p = @(); foreach ($l in $rows) { $p += , @('item_id[]', $l[0]); $p += , @('qty[]', $l[1]); $p += , @('rate[]', $l[2]); $p += , @('tax_rate[]', $l[3]) }; , $p }
+
 function Role-Id($page, $name) { foreach ($m in [regex]::Matches($page, 'value="([0-9a-f-]{36})"[^>]*> (\w+)')) { if ($m.Groups[2].Value -eq $name) { return $m.Groups[1].Value } } }
 function Flash-Of($html) { ([regex]::Matches($html, 'class="alert[^"]*"[^>]*>([^<]*)<') | ForEach-Object { $_.Groups[1].Value }) -join ' | ' }
-function Lines($rows) { $p = @(); foreach ($l in $rows) { $p += , @('item_id[]', $l[0]); $p += , @('qty[]', $l[1]); $p += , @('rate[]', $l[2]); $p += , @('tax_rate[]', $l[3]) }; , $p }
 # raw GET that keeps headers (for downloads)
 function Download($session, $path) { $resp = $session.GetAsync("$base$path").GetAwaiter().GetResult(); [pscustomobject]@{ StatusCode = [int]$resp.StatusCode; Type = [string]$resp.Content.Headers.ContentType; Disposition = [string]$resp.Content.Headers.ContentDisposition; Bytes = $resp.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult() } }
 
@@ -15,7 +16,7 @@ try {
   $c = Get-Content "$root\config\dev-admin.txt"
   $a = Sign-In $c[0] $c[1]; $s = $a.Session
   Ok 'admin login' ($a.Response.StatusCode -eq 303)
-  foreach ($p in '/invoices', '/invoices/new', '/purchase-invoices', '/purchase-invoices/new', '/payments', '/payments/new', '/receivables', '/payables', '/exports', '/settings') {
+  foreach ($p in '/invoices', '/purchase-invoices', '/purchase-invoices/new', '/payments', '/payments/new', '/receivables', '/payables', '/exports', '/settings') {
     $r = Get-Page $s $p; Ok "GET $p" ($r.StatusCode -eq 200 -and $r.Content -notmatch 'Something went wrong') "$($r.StatusCode)"
   }
 
@@ -56,34 +57,25 @@ try {
   Post $s '/shop-floor' '/production/log' @(@('job_card_id', $jc), @('type', 'METERS'), @('amount', '10'), @('back', '/shop-floor')) | Out-Null
 
   # sales invoice from the order
-  $r = Get-Page $s '/invoices/new'
-  Ok 'invoice form: the in-production order is offered' ($r.Content -match $orderNo)
-  $r = Post $s '/invoices/new' '/invoices' @(@('order_id', ''), @('customer_id', ''))
-  Ok 'invoice: no order and no customer is refused' ($r.StatusCode -eq 422 -and $r.Content -match 'sales order or a customer')
+  Ok 'invoice creation is retired' ((Get-Page $s '/invoices/new').StatusCode -eq 404 -and (Post $s '/invoices' '/invoices' @()).StatusCode -eq 405)
   $today = (Get-Date).ToString('yyyy-MM-dd')
-  $r = Post $s '/invoices/new' '/invoices' @(@('order_id', $A), @('customer_id', ''), @('invoice_date', $today), @('due_date', ''))
-  Ok 'invoice: drafted from the order' ($r.StatusCode -eq 303 -and $r.Location -match '/invoices/[0-9a-f-]{36}'); $inv = Id $r.Location
+  $inv = New-InvoiceFixture $null $A $today $null
   $r = Get-Page $s "/invoices/$inv"
   Ok 'invoice: lines copied, CGST+SGST split for a same-state customer' ($r.Content -match 'Draft' -and $r.Content -match '4,000.00' -and $r.Content -match '360.00' -and $r.Content -match '4,720.00' -and $r.Content -match '<dt>CGST</dt>' -and $r.Content -notmatch '<dt>IGST</dt>')
   $due = (Get-Date).AddDays(45).ToString('yyyy-MM-dd')
   Ok 'invoice: due date follows the 45-day credit setting' ($r.Content -match "<dt>Due</dt><dd>$due")
-  Post $s "/invoices/$inv" "/invoices/$inv/lines" (Lines @(, @($ids.fg, '0', '50', '12'))) | Out-Null
-  Ok 'invoice: a zero-quantity line is refused' ((Flash-Of (Get-Page $s "/invoices/$inv").Content) -match 'quantity above zero')
-  Post $s "/invoices/$inv" "/invoices/$inv/lines" (Lines @(, @($ids.fg, '100', '50', '12'))) | Out-Null
+  Set-InvoiceFixtureLines $inv $ids.fg 100 50 12
   $r = Get-Page $s "/invoices/$inv"
   Ok 'invoice: edited to 100 @ 50 with 12% GST (5,000 + 600)' ($r.Content -match '5,000.00' -and $r.Content -match '5,600.00' -and $r.Content -match '300.00')
   $r = Get-Page $s "/invoices/$inv/print"
   Ok 'print (draft): company, GSTIN, DRAFT marking and amount in words' ($r.Content -match "Test Co $tag" -and $r.Content -match '24AAAAA0000A1Z5' -and $r.Content -match 'DRAFT INVOICE' -and $r.Content -match 'Five Thousand Six Hundred Rupees Only' -and $r.Content -match 'data-print')
-  $r = Post $s "/invoices/$inv" "/invoices/$inv/submit" @(@('irn', 'IRN-TEST-123'), @('eway', ''))
-  Ok 'invoice: posted' ($r.StatusCode -eq 303)
+  Db-Call sp_sales_invoice_submit @('@admin', $inv, 'IRN-TEST-123', $null) | Out-Null
+  Db-Call sp_sales_invoice_set_einvoice @('@admin', $inv, $null, $null, '123456789012') | Out-Null
   $r = Get-Page $s "/invoices/$inv"
-  Ok 'invoice: Unpaid, IRN shown, outstanding is the total, no line editor' ($r.Content -match 'Unpaid' -and $r.Content -match 'IRN-TEST-123' -and $r.Content -notmatch 'Save lines')
-  Post $s "/invoices/$inv" "/invoices/$inv/lines" (Lines @(, @($ids.fg, '1', '1', '18'))) | Out-Null
-  Ok 'invoice: a posted invoice cannot be edited' ((Flash-Of (Get-Page $s "/invoices/$inv").Content) -match 'Only DRAFT')
+  Ok 'invoice history shows Unpaid, IRN and e-way bill with no editor' ($r.Content -match 'Unpaid' -and $r.Content -match 'IRN-TEST-123' -and $r.Content -match '123456789012' -and $r.Content -notmatch 'Save lines|Post invoice')
+  Ok 'invoice writes are retired' ((Post $s "/invoices/$inv" "/invoices/$inv/lines" @()).StatusCode -eq 404 -and (Post $s "/invoices/$inv" "/invoices/$inv/submit" @()).StatusCode -eq 404 -and (Post $s "/invoices/$inv" "/invoices/$inv/einvoice" @()).StatusCode -eq 404)
   $r = Get-Page $s "/invoices/$inv/print"
   Ok 'print (posted): TAX INVOICE with the IRN' ($r.Content -match 'TAX INVOICE' -and $r.Content -match 'IRN-TEST-123')
-  Post $s "/invoices/$inv" "/invoices/$inv/einvoice" @(@('irn', ''), @('eway', '123456789012'), @('qr', '')) | Out-Null
-  Ok 'invoice: e-way bill can be added later, IRN kept' ((Get-Page $s "/invoices/$inv").Content -match '123456789012' -and (Get-Page $s "/invoices/$inv").Content -match 'IRN-TEST-123')
 
   # payments
   $r = Get-Page $s "/payments/new?sales_invoice=$inv"
@@ -108,8 +100,7 @@ try {
   Ok 'payment: cancelling a posted payment restores the balance (3,600)' ((Get-Page $s "/invoices/$inv").Content -match '3,600.00')
   $r = Get-Page $s '/receivables'
   Ok 'receivables: the invoice is listed as not yet due' ($r.Content -match 'Not yet due' -and $r.Content -match '3,600.00')
-  $r = Post $s '/invoices' "/invoices/$inv/cancel" @()
-  Ok 'invoice: cannot be cancelled while it has posted payments' ((Flash-Of (Get-Page $s "/invoices/$inv").Content) -match 'cancel the payments first')
+  Ok 'invoice cancellation is retired' ((Post $s '/invoices' "/invoices/$inv/cancel" @()).StatusCode -eq 404)
   Post $s "/payments/new?sales_invoice=$inv" '/payments' @(@('party_type', 'CUSTOMER'), @('party_id', $cust1), @('sales_invoice_id', $inv), @('mode', 'BANK_TRANSFER'), @('amount', '3600'), @('payment_date', $today), @('post_now', '1')) | Out-Null
   $r = Get-Page $s "/invoices/$inv"
   Ok 'invoice: Paid once the rest is paid' ($r.Content -match '>Paid<' -or $r.Content -match 'pill-ok">Paid')
@@ -117,12 +108,11 @@ try {
 
   # an overdue invoice to another-state customer: IGST and ageing
   $old1 = (Get-Date).AddDays(-50).ToString('yyyy-MM-dd'); $old2 = (Get-Date).AddDays(-40).ToString('yyyy-MM-dd')
-  $r = Post $s '/invoices/new' '/invoices' @(@('order_id', ''), @('customer_id', $cust2), @('invoice_date', $old1), @('due_date', $old2))
-  $inv2 = Id $r.Location
-  Post $s "/invoices/$inv2" "/invoices/$inv2/lines" (Lines @(, @($ids.fg, '10', '100', '18'))) | Out-Null
+  $inv2 = New-InvoiceFixture $cust2 $null $old1 $old2
+  Set-InvoiceFixtureLines $inv2 $ids.fg 10 100 18
   $r = Get-Page $s "/invoices/$inv2"
   Ok 'invoice (other state): IGST only' ($r.Content -match '<dt>IGST</dt><dd>180.00' -and $r.Content -notmatch '<dt>CGST</dt>' -and $r.Content -match '1,180.00')
-  Post $s "/invoices/$inv2" "/invoices/$inv2/submit" @() | Out-Null
+  Db-Call sp_sales_invoice_submit @('@admin', $inv2, $null, $null) | Out-Null
   $r = Get-Page $s '/receivables'
   Ok 'receivables: 40 days late falls in the 31-60 bucket' ($r.Content -match 'Mumbai Pipes' -and $r.Content -match '31-60 days late' -and $r.Content -match '>40<')
   $r = Get-Page $s "/invoices?status=UNPAID"
@@ -188,14 +178,12 @@ try {
     Post $s '/users/new' '/users' @(@('name', "$($u[0]) $tag"), @('email', "$($u[0]).$t@test.local"), @('password', 'Role-Test-Pass-1'), @('roles[]', (Role-Id $page $u[1]))) | Out-Null
   }
   $acct = (Sign-In "acct.$t@test.local" 'Role-Test-Pass-1').Session
-  Ok 'Accounts: full invoice access, print works with company details' ((Get-Page $acct '/invoices').StatusCode -eq 200 -and (Get-Page $acct '/invoices/new').StatusCode -eq 200 -and (Get-Page $acct "/invoices/$inv/print").Content -match "Test Co $tag")
+  Ok 'Accounts: invoice history access, print works with company details' ((Get-Page $acct '/invoices').StatusCode -eq 200 -and (Get-Page $acct "/invoices/$inv/print").Content -match "Test Co $tag")
   Ok 'Accounts: settings page is 403 (needs user admin)' ((Get-Page $acct '/settings').StatusCode -eq 403)
   $mgr = (Sign-In "mgr.$t@test.local" 'Role-Test-Pass-1').Session
   $r = Get-Page $mgr '/invoices'
   Ok 'Manager: can read invoices but has no New invoice button' ($r.StatusCode -eq 200 -and $r.Content -notmatch 'New invoice')
-  Ok 'Manager: creating or paying is 403' ((Get-Page $mgr '/invoices/new').StatusCode -eq 403 -and (Get-Page $mgr '/payments/new').StatusCode -eq 403)
-  $r = Post $mgr '/invoices' "/invoices/$inv2/cancel" @()
-  Ok 'Manager: cancel invoice is 403' ($r.StatusCode -eq 403)
+  Ok 'Manager: creating a payment is 403' ((Get-Page $mgr '/payments/new').StatusCode -eq 403)
   $r = Post $mgr '/settings' '/settings' @(, @('setting[company_name]', 'Hacked'))
   Ok 'Manager: changing settings is 403' ($r.StatusCode -eq 403)
   $sales = (Sign-In "sales.$t@test.local" 'Role-Test-Pass-1').Session

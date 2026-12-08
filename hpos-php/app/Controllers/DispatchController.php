@@ -12,7 +12,12 @@ final class DispatchController extends Controller
 {
     public function index(): void
     {
-        $this->render('dispatch/index', ['title' => 'Dispatch', 'notes' => Db::rows('sp_delivery_note_list', [$this->uid()])]);
+        $order = $this->idParam('order');
+        $notes = Db::rows('sp_delivery_note_list', [$this->uid()]);
+        if ($order !== '') {
+            $notes = array_values(array_filter($notes, static fn (array $n): bool => $n['sales_order_id'] === $order));
+        }
+        $this->render('dispatch/index', ['title' => 'Dispatch', 'notes' => $notes, 'order' => $order]);
     }
 
     public function create(): void

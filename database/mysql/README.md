@@ -49,12 +49,15 @@ Also set `system_settings.company_gstin` (and `company_state_code`, default 24) 
 | 12_qc_sheets | the production QC sheet: tolerances per product (`qc_specs`), sheets per batch run, append-only signed readings flagged against the limits, and the procedures behind the QC sheet screens |
 | 13_job_checklist | the pre-run checklist on a job card: eight steps, who and when, shown as "n of 8" on the shop floor |
 | 14_planning | the planning board: planned dates on job cards (`job_cards.planned_start` / `planned_end`), the machines-by-days board, overlap report, unplanned list |
-| 15_customer_insight | repeat-order tracking (usual gap between a customer's orders, expected next order, Due / Soon / Quiet), the Reorder watch list with its confirm-to-create follow-up, customer leads, and the alerts for them |
+| 15_customer_insight | repeat-order tracking (usual gap between a customer's orders, expected next order, Due / Soon / Quiet), Reorder watch, customer leads, and their alerts |
 | 16_buying_advice | raw-material buying advice: usage per day, days of stock left, what is already on order, a suggested quantity, and a confirm-to-create draft purchase order per supplier |
 | 17_deadline_advice | deadline awareness: output rate, projected finish and health (On track / At risk / Late) for each open order, suggested delivery date, and the due-soon and stuck-order alerts |
 | 18_machine_stock | material kept at each machine: issue to and return from a machine, what a machine has used, hours left, and the low-material alert |
 | 19_qc_custom_fields | the QC sheet the client shapes: what is measured (`qc_fields`), the header words (`qc_labels`), readings per field (`qc_sheet_values`), one sheet per machine, the machine board and the due-a-reading alert. Replaces 12's sheet procedures; load after 12. Copies earlier readings across, safe to run again |
 | 20_today | "What to do today": one list per person built from the parts above (`sp_today_suggestions`), showing only what the person may open |
+| 21_meeting_workflows | Miscellaneous items, purchase receipt photos, hourly handovers, active dies, and Quality and Dispatch progress for the Planning Board |
+
+For an existing installation already on 20, run `15_customer_insight.sql`, `20_today.sql`, and `21_meeting_workflows.sql` in that order before deploying the updated PHP. Confirm each file targets the app's database. The receiving form supports up to three JPEG, PNG, or WebP photos of 2 MiB each and needs PHP `fileinfo`, `upload_max_filesize` of at least `2M`, and `post_max_size` of at least `8M`.
 
 Files 15 to 20 only suggest. Nothing is ordered, sent or created until a person confirms it on its screen. Tunable numbers (`reorder_min_orders`, `reorder_soon_days`, `cover_days`, `due_warning_days`, `buffer_days`, `default_metres_per_day`, `issue_lot_sacks`, `machine_low_hours`, `qc_reading_minutes`) are rows in `system_settings`, editable on the Settings screen.
 

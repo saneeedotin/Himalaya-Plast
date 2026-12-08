@@ -2,7 +2,8 @@
 <div class="page-head">
   <h1>Dispatch</h1>
   <div class="head-actions">
-    <?php if (can('Dispatch', 'create')): ?><a class="btn btn-primary" href="<?= e(url('/dispatch/new')) ?>">Pack an order</a><?php endif; ?>
+    <?php if ($order !== ''): ?><a class="btn" href="<?= e(url('/dispatch')) ?>">All delivery notes</a><?php endif; ?>
+    <?php if (can('Dispatch', 'create')): ?><a class="btn btn-primary" href="<?= e(url($order === '' ? '/dispatch/new' : '/dispatch/new?order=' . $order)) ?>">Pack an order</a><?php endif; ?>
   </div>
 </div>
 <div class="card flush">

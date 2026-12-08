@@ -13,7 +13,7 @@
       <td><?= e($c['gstin']) ?></td>
       <td><?= e($c['email']) ?></td>
       <td><?= e($c['phone']) ?></td>
-      <td><?php if ($c['next_expected_order']): ?><?= e(fmt_dt($c['next_expected_order'])) ?><?php elseif ($c['computed_next_order']): ?><?= e(substr((string) $c['computed_next_order'], 0, 10)) ?> <span class="muted">(worked out)</span><?php endif; ?> <?= in_array($c['reorder_status'], ['DUE', 'QUIET', 'SOON'], true) ? reorder_pill($c['reorder_status']) : '' ?></td>
+      <td><?php if ($c['computed_next_order']): ?><?= e(substr((string) $c['computed_next_order'], 0, 10)) ?> <span class="muted">(worked out)</span><?php endif; ?> <?= in_array($c['reorder_status'], ['DUE', 'QUIET', 'SOON'], true) ? reorder_pill($c['reorder_status']) : '' ?></td>
     </tr>
   <?php endforeach; ?>
   <?php if (!$customers): ?><tr><td colspan="5" class="muted">No customers yet.</td></tr><?php endif; ?>

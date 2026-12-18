@@ -7,7 +7,7 @@ use App\Core\AppError;
 use App\Core\Db;
 use App\Core\Flash;
 
-/** Goods-receipt notes (GRN). Submitting one books the stock and closes its purchase order. */
+/** Goods-receipt notes book accepted quantities and leave unfilled lines open. */
 final class ReceiptController extends Controller
 {
     public function receive(): void
@@ -37,7 +37,21 @@ final class ReceiptController extends Controller
             $photos[] = ['mime' => $mime, 'data' => base64_encode($data)];
         }
 
-        $id = Db::callOut('sp_grn_record', [$this->uid(), $order, null, json_encode($photos, JSON_THROW_ON_ERROR)])[0];
+        $payload = $photos;
+        if (isset($_POST['previous']) || isset($_POST['accepted'])) {
+            $lines = [];
+            foreach ((array)($_POST['accepted'] ?? []) as $line => $accepted) {
+                $rejected = $_POST['rejected'][$line] ?? '0';
+                foreach ([$accepted,$rejected] as $qty) {
+                    if (!is_string($qty) || !preg_match('/^\d{1,13}(\.\d{1,3})?$/D',$qty)) {
+                        throw new AppError('Use nonnegative receipt quantities with up to three decimal places.');
+                    }
+                }
+                $lines[] = ['id'=>$line,'accepted'=>$accepted,'rejected'=>$rejected];
+            }
+            $payload = ['photos'=>$photos,'previous'=>(int)$this->str('previous'),'lines'=>$lines];
+        }
+        $id = Db::callOut('sp_grn_record', [$this->uid(), $order, null, json_encode($payload, JSON_THROW_ON_ERROR)])[0];
         Flash::success('Materials received. Photos and stock entries are saved on the receipt.');
         redirect('/receipts/' . $id);
     }
@@ -49,6 +63,7 @@ final class ReceiptController extends Controller
         $this->render('receipts/show', [
             'title' => $grn['receipt_number'], 'grn' => $grn, 'lines' => $sets[1] ?? [],
             'photos' => Db::rows('sp_receipt_photo_list', [$this->uid(), $p['id']]),
+            'allocations' => Db::rows('sp_receipt_allocations', [$this->uid(), $p['id']]),
         ]);
     }
 

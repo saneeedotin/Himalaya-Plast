@@ -5,7 +5,7 @@
 </div>
 <div class="card flush">
 <table class="table">
-  <thead><tr><th>Code</th><th>Name</th><th>Status</th><th class="num">Hours run</th><th class="num">Service at (hours)</th><th></th><th></th></tr></thead>
+  <thead><tr><th>Code</th><th>Name</th><th>Status</th><th class="num">Hours run</th><th class="num">Service at (hours)</th><th></th><th class="row-tools">Actions</th></tr></thead>
   <tbody>
   <?php foreach ($dies as $d): ?>
     <tr>
@@ -16,8 +16,8 @@
       <td class="num"><?= e(fmt_num($d['maintenance_threshold_hours'])) ?></td>
       <td><?= (int) $d['maintenance_due'] === 1 ? pill('Service due', 'warn') : '' ?></td>
       <td class="actions">
-        <?php if (can('Workstations', 'update')): ?><a href="<?= e(url('/dies/' . $d['id'] . '/edit')) ?>">Edit</a><?php endif; ?>
-        <?php if (can('Workstations', 'delete')): ?><?= action_form('/dies/' . $d['id'] . '/delete', 'Delete', 'Delete this die?', 'link') ?><?php endif; ?>
+        <?php if (can('Workstations', 'update')): ?><a class="btn row-edit" href="<?= e(url('/dies/' . $d['id'] . '/edit')) ?>">Edit</a><?php endif; ?>
+        <?php if (can('Workstations', 'delete')): ?><?= action_form('/dies/' . $d['id'] . '/delete', 'Delete', 'Delete this die?', 'btn row-delete') ?><?php endif; ?>
       </td>
     </tr>
   <?php endforeach; ?>

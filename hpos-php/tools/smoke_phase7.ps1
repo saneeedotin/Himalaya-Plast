@@ -42,7 +42,7 @@ try {
   Ok "signed out: all $(($routes | Where-Object { $_.method -eq 'POST' }).Count) POST routes refuse a request without a token (no 200, no 500)" ($bad.Count -eq 0) ($bad -join '; ')
 
   # signed in as admin: a POST with a wrong token is refused on every route and changes nothing
-  $c = Get-Content "$root\config\dev-admin.txt"
+  $c = $creds
   $a = Sign-In $c[0] $c[1]; $s = $a.Session
   $bad = @()
   foreach ($r in ($routes | Where-Object { $_.method -eq 'POST' -and $_.pattern -notin @('/login', '/logout') })) {

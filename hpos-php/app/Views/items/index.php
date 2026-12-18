@@ -12,7 +12,7 @@ $cats = App\Controllers\ItemController::CATEGORIES; ?>
 </nav>
 <div class="card flush">
 <table class="table">
-  <thead><tr><th>Code</th><th>Name</th><th>Category</th><th>Unit</th><th class="num">In stock</th><th class="num">Reserved</th><th class="num">Available</th><th></th></tr></thead>
+  <thead><tr><th>Code</th><th>Name</th><th>Category</th><th>Unit</th><th class="num">In stock</th><th class="num">Reserved</th><th class="num">Available</th><th></th><th class="row-tools">Actions</th></tr></thead>
   <tbody>
   <?php foreach ($items as $i): ?>
     <tr>
@@ -24,9 +24,10 @@ $cats = App\Controllers\ItemController::CATEGORIES; ?>
       <td class="num"><?= e(fmt_num($i['reserved_stock'], 3)) ?></td>
       <td class="num"><?= e(fmt_num($i['available_stock'], 3)) ?></td>
       <td><?= (int) $i['reorder_alert'] === 1 ? pill('Reorder', 'warn') : '' ?></td>
+      <td class="row-tools"><?= row_actions('/items/' . $i['id'], 'Items', $i['code']) ?></td>
     </tr>
   <?php endforeach; ?>
-  <?php if (!$items): ?><tr><td colspan="8" class="muted">No items.</td></tr><?php endif; ?>
+  <?php if (!$items): ?><tr><td colspan="9" class="muted">No items.</td></tr><?php endif; ?>
   </tbody>
 </table>
 </div>

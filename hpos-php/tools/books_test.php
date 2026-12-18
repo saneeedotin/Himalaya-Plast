@@ -203,7 +203,13 @@ refuses('a note larger than its invoice is refused', fn () => Db::callOut('sp_cr
 refuses('an invoice of another customer is refused', fn () => Db::callOut('sp_credit_note_save', [$admin, null, 'SALES', $custB, $invA, $today, null, json_encode([['description' => 'x', 'qty' => 1, 'rate' => 1, 'taxRate' => 0]])]), 'does not belong');
 refuses('a line without a description is refused', fn () => Db::callOut('sp_credit_note_save', [$admin, null, 'SALES', $custA, null, $today, null, json_encode([['description' => '', 'qty' => 1, 'rate' => 1, 'taxRate' => 0]])]), 'description');
 $out0 = money(one('SELECT outstanding FROM sales_invoices WHERE id = ?', [$invA]));
+$fullNote = static fn ($kind, $party, $invoice, $rate) => Db::callOut('sp_credit_note_save', [$admin, null, $kind, $party, $invoice, $today, null,
+    json_encode([['description' => 'Full return', 'qty' => 1, 'rate' => $rate, 'taxRate' => 0]])])[0];
+$otherCredit = $fullNote('SALES', $custA, $invA, one('SELECT total_amount FROM sales_invoices WHERE id = ?', [$invA]));
 step('post it', fn () => Db::call('sp_credit_note_post', [$admin, $cn]));
+refuses('posting rechecks competing credit drafts', fn () => Db::call('sp_credit_note_post', [$admin, $otherCredit]), 'more than the invoice');
+check('refused credit creates no journal', voucherOf('CREDIT_NOTE', $otherCredit) === null);
+Db::call('sp_credit_note_delete', [$admin, $otherCredit]);
 $vc = voucherOf('CREDIT_NOTE', $cn);
 check('Dr Sales Returns 500, Dr Output CGST 45, Dr Output SGST 45, Cr Debtors 590', $vc !== null && lines($vc['id']) === ['4200:500:0', '2100:45:0', '2110:45:0', '1200:0:590'], $vc ? implode(' ', lines($vc['id'])) : '');
 check('the invoice owes 590 less', money(one('SELECT outstanding FROM sales_invoices WHERE id = ?', [$invA])) === $out0 - 590.0, (string) one('SELECT outstanding FROM sales_invoices WHERE id = ?', [$invA]));
@@ -211,7 +217,11 @@ refuses('a posted note cannot be edited', fn () => Db::callOut('sp_credit_note_s
 step('cancel the credit note', fn () => Db::call('sp_credit_note_cancel', [$admin, $cn]));
 check('the invoice owes the 590 again, and the customer balance is back', money(one('SELECT outstanding FROM sales_invoices WHERE id = ?', [$invA])) === $out0 && bal('1200', $custA) === 3200.0);
 $dn = Db::callOut('sp_credit_note_save', [$admin, null, 'PURCHASE', $sup, $bill, $today, 'short delivery', json_encode([['description' => 'Short delivery', 'qty' => 2, 'rate' => 100, 'taxRate' => 18]])])[0];
+$otherDebit = $fullNote('PURCHASE', $sup, $bill, 1180);
 Db::call('sp_credit_note_post', [$admin, $dn]);
+refuses('posting rechecks competing debit drafts', fn () => Db::call('sp_credit_note_post', [$admin, $otherDebit]), 'more than the invoice');
+check('refused debit creates no journal', voucherOf('CREDIT_NOTE', $otherDebit) === null);
+Db::call('sp_credit_note_delete', [$admin, $otherDebit]);
 check('a debit note: Dr Creditors 236, Cr Purchase Returns 200, Cr Input CGST 18, Cr Input SGST 18', lines(voucherOf('CREDIT_NOTE', $dn)['id']) === ['2000:236:0', '5100:0:200', '1300:0:18', '1310:0:18']);
 check('numbered DN-', str_starts_with((string) Db::row('sp_credit_note_get', [$admin, $dn])['note_number'], 'DN-'));
 $draft = Db::callOut('sp_credit_note_save', [$admin, null, 'SALES', $custA, null, $today, null, json_encode([['description' => 'x', 'qty' => 1, 'rate' => 10, 'taxRate' => 0]])])[0];

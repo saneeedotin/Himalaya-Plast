@@ -16,25 +16,38 @@ $env:HPOS_PUSH_DRY_RUN = '1'   # the web push sender pretends the push service a
 $results = @()
 function Run($name, [scriptblock]$block) {
   Write-Host "`n=== $name"
-  $out = & $block *>&1 | Out-String   # *>&1 also captures Write-Host from the smoke tests
-  $code = $LASTEXITCODE
+  try {
+    $out = & $block *>&1 | Out-String
+    $code = $LASTEXITCODE
+  } catch {
+    $out = "[FAIL] $_"
+    $code = 1
+  }
   $summary = ($out -split "`n" | Where-Object { $_ -match '^\d+ passed|passed, \d+ failed|No problems|No syntax|can run HPOS' } | Select-Object -Last 1)
   $failures = ($out -split "`n" | Where-Object { $_ -match '^\[FAIL\]' })
+  if ($failures -or $out -match 'passed, [1-9]\d* failed') { $code = 1 }
   $failures | ForEach-Object { Write-Host $_ }
+  if ($code -ne 0 -and !$failures) { Write-Host $out }
   Write-Host ("{0}  {1}" -f $(if ($code -eq 0) { 'OK  ' } else { 'FAIL' }), $summary)
   $script:results += [pscustomobject]@{ Name = $name; Ok = ($code -eq 0); Summary = "$summary".Trim() }
 }
 
 Run 'PHP syntax' {
   $bad = 0
-  Get-ChildItem "$root" -Recurse -Filter *.php | ForEach-Object { $o = & $php -l $_.FullName 2>&1; if ($o -notmatch 'No syntax errors') { $o; $bad++ } }
-  'No syntax errors in any file'
+  Get-ChildItem "$root" -Recurse -Filter *.php | ForEach-Object { $o = & $php -l $_.FullName 2>&1; if ($LASTEXITCODE -ne 0) { $o; $bad++ } }
+  if (!$bad) { 'No syntax errors in any file' }
   cmd /c "exit $([int]($bad -gt 0))"   # sets the exit code the runner reads (a bare "exit" would end this whole script)
 }
 Run 'Route audit' { & $php "$root\tools\audit_routes.php" | Select-Object -Last 3 }
 Run 'Page help' { & $php "$root\tools\page_help_test.php" }
 Run 'Server check' { & $php "$root\tools\setup.php" | Select-String -Pattern 'FAIL|can run' }
 Run 'Web Push cryptography' { & $php "$root\tools\push_selftest.php" }
+Run 'CSV spreadsheet safety' { & $php "$root\tools\csv_test.php" }
+if (Get-Command python -ErrorAction SilentlyContinue) {
+  Run 'PO parser' { & python -B "$root\tools\po_reader_test.py" }
+} else {
+  Write-Warning 'Python unavailable. Skipping the optional PO reader tests.'
+}
 if ($ConfigPath -eq '') {
   Run 'Database scenario (stored procedures)' { & $php "$root\tools\scenario_test.php" }
   Run 'Books ledger (stored procedures)' { & $php "$root\tools\books_test.php" }

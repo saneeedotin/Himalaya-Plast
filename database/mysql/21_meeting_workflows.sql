@@ -18,7 +18,41 @@ CREATE TABLE IF NOT EXISTS purchase_receipt_photos (
   CONSTRAINT ck_prp_size CHECK (OCTET_LENGTH(photo_data) BETWEEN 1 AND 2097152)
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS receipt_allocations (
+  receipt_id CHAR(36) NOT NULL,
+  po_line_id CHAR(36) NOT NULL,
+  accepted DECIMAL(16,3) NOT NULL,
+  rejected DECIMAL(16,3) NOT NULL,
+  PRIMARY KEY(receipt_id,po_line_id),
+  FOREIGN KEY(receipt_id) REFERENCES purchase_receipts(id),
+  FOREIGN KEY(po_line_id) REFERENCES purchase_order_items(id),
+  CHECK(accepted>=0 AND rejected>=0)
+) ENGINE=InnoDB;
+
+CREATE OR REPLACE VIEW v_receipt_balance AS
+SELECT l.id,l.purchase_order_id,l.item_id,l.rate,l.qty,
+       l.qty-COALESCE((SELECT SUM(a.accepted) FROM receipt_allocations a
+         JOIN purchase_receipts r ON r.id=a.receipt_id AND r.status='SUBMITTED' WHERE a.po_line_id=l.id),0) AS remaining
+FROM purchase_order_items l;
+
 DELIMITER $$
+DROP PROCEDURE IF EXISTS sp_receipt_balance $$
+CREATE PROCEDURE sp_receipt_balance(IN p_actor CHAR(36),IN p_po CHAR(36))
+BEGIN
+  CALL sp_require_permission(p_actor,'PurchaseOrders','update');
+  SELECT b.id,b.remaining,i.code,i.name,i.uom,b.rate,
+    (SELECT COUNT(*) FROM purchase_receipts WHERE purchase_order_id=p_po AND status='SUBMITTED') AS receipt_count
+  FROM v_receipt_balance b JOIN items i ON i.id=b.item_id JOIN purchase_orders p ON p.id=b.purchase_order_id
+  WHERE p.id=p_po AND p.status IN ('SUBMITTED','PARTIAL') AND b.remaining>0 ORDER BY i.code,b.id;
+END $$
+
+DROP PROCEDURE IF EXISTS sp_receipt_allocations $$
+CREATE PROCEDURE sp_receipt_allocations(IN p_actor CHAR(36),IN p_id CHAR(36))
+BEGIN
+  CALL sp_require_permission(p_actor,'PurchaseOrders','read');
+  SELECT i.code,i.uom,a.accepted,a.rejected FROM receipt_allocations a JOIN purchase_order_items l ON l.id=a.po_line_id
+    JOIN items i ON i.id=l.item_id WHERE a.receipt_id=p_id ORDER BY i.code,l.id;
+END $$
 
 DROP PROCEDURE IF EXISTS sp_migrate_misc_items $$
 CREATE PROCEDURE sp_migrate_misc_items()
@@ -55,6 +89,8 @@ BEGIN
   DECLARE v_po CHAR(36);
   DECLARE v_supplier CHAR(36);
   DECLARE v_po_status VARCHAR(20);
+  DECLARE v_parts JSON;
+  DECLARE v_previous INT DEFAULT 0;
   DECLARE v_no VARCHAR(40);
   DECLARE v_line CHAR(36);
   DECLARE v_item CHAR(36);
@@ -72,6 +108,14 @@ BEGIN
 
   CALL sp_require_permission(p_actor, 'PurchaseOrders', 'update');
   SET v_po = p_po_id;
+  IF JSON_TYPE(p_photos)='OBJECT' THEN
+    SET v_parts=JSON_EXTRACT(p_photos,'$.lines');
+    SET v_previous=JSON_UNQUOTE(JSON_EXTRACT(p_photos,'$.previous'));
+    SET p_photos=JSON_EXTRACT(p_photos,'$.photos');
+    IF v_parts IS NULL OR JSON_TYPE(v_parts)<>'ARRAY' OR JSON_LENGTH(v_parts)=0 THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Enter the received quantities.';
+    END IF;
+  END IF;
   IF p_draft_id IS NOT NULL THEN
     SELECT purchase_order_id INTO v_po FROM purchase_receipts WHERE id = p_draft_id;
   ELSEIF COALESCE(JSON_TYPE(p_photos), '') <> 'ARRAY' OR JSON_LENGTH(p_photos) NOT BETWEEN 1 AND 3 THEN
@@ -81,22 +125,39 @@ BEGIN
   START TRANSACTION;
     -- Serialize all receipts against the order, including attempts to submit an old draft twice.
     SELECT supplier_id, status INTO v_supplier, v_po_status FROM purchase_orders WHERE id = v_po FOR UPDATE;
-    IF v_po_status IS NULL OR v_po_status IN ('RECEIVED', 'CLOSED') OR EXISTS (
-      SELECT 1 FROM purchase_receipts WHERE purchase_order_id = v_po AND status = 'SUBMITTED'
-    ) THEN
+    IF v_po_status IS NULL OR v_po_status IN ('RECEIVED', 'CLOSED') OR NOT (v_previous <=> (
+      SELECT COUNT(*) FROM purchase_receipts WHERE purchase_order_id = v_po AND status = 'SUBMITTED'
+    )) THEN
       SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Purchase order is missing or already received or closed';
     END IF;
 
     IF p_draft_id IS NULL THEN
-      IF v_po_status <> 'SUBMITTED' THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Choose a submitted purchase order that can be received in full';
+      IF v_po_status NOT IN ('SUBMITTED','PARTIAL') OR (v_po_status='PARTIAL' AND v_parts IS NULL) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Select a submitted order and check the remaining quantities.';
       END IF;
       CALL sp_next_doc_no('GRN', v_no);
       SET p_id = UUID();
       INSERT INTO purchase_receipts (id, receipt_number, purchase_order_id, supplier_id)
       VALUES (p_id, v_no, v_po, v_supplier);
-      INSERT INTO purchase_receipt_items (purchase_receipt_id, item_id, qty, rate)
-      SELECT p_id, item_id, qty, rate FROM purchase_order_items WHERE purchase_order_id = v_po;
+      IF v_parts IS NULL THEN
+        INSERT INTO purchase_receipt_items (purchase_receipt_id, item_id, qty, rate)
+        SELECT p_id,item_id,qty,rate FROM purchase_order_items WHERE purchase_order_id=v_po;
+      ELSE
+        -- Check the balance before inserting allocations. Stock entries only use accepted material.
+        IF (SELECT COUNT(*) FROM JSON_TABLE(v_parts,'$[*]' COLUMNS(
+          line_id CHAR(36) PATH '$.id',ok DECIMAL(16,3) PATH '$.accepted',bad DECIMAL(16,3) PATH '$.rejected')) j
+          JOIN v_receipt_balance b ON b.id=(j.line_id COLLATE utf8mb4_unicode_ci)
+          WHERE b.purchase_order_id=v_po AND j.ok>=0 AND j.bad>=0 AND j.ok+j.bad<=b.remaining) <> JSON_LENGTH(v_parts) THEN
+          SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Check quantities against the remaining PO balance.';
+        END IF;
+        INSERT INTO receipt_allocations(receipt_id,po_line_id,accepted,rejected)
+        SELECT p_id,j.line_id,j.ok,j.bad FROM JSON_TABLE(v_parts,'$[*]' COLUMNS(
+          line_id CHAR(36) PATH '$.id',ok DECIMAL(16,3) PATH '$.accepted',bad DECIMAL(16,3) PATH '$.rejected')) j
+          WHERE j.ok+j.bad>0;
+        INSERT INTO purchase_receipt_items(purchase_receipt_id,item_id,qty,rate)
+        SELECT p_id,l.item_id,a.accepted,l.rate FROM receipt_allocations a JOIN purchase_order_items l ON l.id=a.po_line_id
+          WHERE a.receipt_id=p_id AND a.accepted>0;
+      END IF;
       INSERT INTO purchase_receipt_photos (purchase_receipt_id, position, mime, photo_data)
       SELECT p_id, photo_no, mime, FROM_BASE64(photo_base64)
         FROM JSON_TABLE(p_photos, '$[*]' COLUMNS (
@@ -127,11 +188,15 @@ BEGIN
     END LOOP;
     CLOSE cur;
 
-    IF v_n = 0 THEN
+    IF v_n = 0 AND NOT EXISTS(SELECT 1 FROM receipt_allocations WHERE receipt_id=p_id AND rejected>0) THEN
       SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Purchase receipt has no line items';
     END IF;
     UPDATE purchase_receipts SET status = 'SUBMITTED' WHERE id = p_id;
-    UPDATE purchase_orders SET status = 'CLOSED' WHERE id = v_po;
+    IF v_parts IS NOT NULL AND EXISTS(SELECT 1 FROM v_receipt_balance WHERE purchase_order_id=v_po AND remaining>0) THEN
+      UPDATE purchase_orders SET status='PARTIAL' WHERE id=v_po;
+    ELSE
+      UPDATE purchase_orders SET status='CLOSED' WHERE id=v_po;
+    END IF;
     CALL sp_audit(p_actor, 'GRN_SUBMITTED', NULL, JSON_OBJECT('receiptId', p_id));
   COMMIT;
 END $$

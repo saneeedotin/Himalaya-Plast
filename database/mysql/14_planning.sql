@@ -71,6 +71,9 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM workstations WHERE id = v_new_ws) THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Machine not found'; END IF;
   END IF;
   START TRANSACTION;
+    IF v_new_ws<>v_ws AND EXISTS(SELECT 1 FROM job_cards j JOIN production_slots s ON s.work_order_id=j.work_order_id WHERE j.id=p_job_card_id) THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='This job is tied to its released machine and material issues.';
+    END IF;
     UPDATE job_cards SET planned_start = p_start, planned_end = p_end, workstation_id = v_new_ws WHERE id = p_job_card_id;
     CALL sp_audit(p_actor, 'JOB_PLANNED', NULL, JSON_OBJECT('jobCardId', p_job_card_id, 'start', p_start, 'end', p_end));
   COMMIT;

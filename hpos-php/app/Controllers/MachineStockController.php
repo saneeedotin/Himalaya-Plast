@@ -28,6 +28,8 @@ final class MachineStockController extends Controller
             $store[$i['item_id']] = $i;
         }
         $this->render('machine_stock/index', [
+            'runs' => Db::rows('sp_run_queue', [$uid]),
+            'machine' => $this->idParam('machine'),
             'title' => 'Machine stock', 'machines' => $machines, 'materials' => $materials, 'store' => $store,
             'levels' => Db::rows('sp_machine_stock_levels', [$uid]), 'recent' => Db::rows('sp_machine_stock_recent', [$uid, 30]),
             'lotSacks' => (int) $this->setting('issue_lot_sacks', 50),

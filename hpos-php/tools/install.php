@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 /**
  * One-command install for a new machine (laptop, test server). It creates the database, creates an
- * account that may only run stored procedures, loads the twenty SQL files in order, sets the first
+ * account that may only run stored procedures, loads the SQL files in order, sets the first
  * administrator's password, writes config/config.php and runs the server check.
  *
  *   php tools/install.php                      # asks for the MySQL admin password and the new HPOS password
@@ -21,9 +21,6 @@ declare(strict_types=1);
  *   --password=            first administrator's password; or HPOS_ADMIN_PASSWORD; otherwise asked for
  *   --mysql=               path to the mysql client (default: found on PATH or in the usual install folders)
  *   --no-config            do not write config/config.php; print the app account instead
- *   --demo                 a practice copy: database defaults to hpos_demo, the app account gets full rights on it
- *                          (the demo loader reads tables), and a demo factory is loaded. Use it for trying things
- *                          out, never for real data.
  *
  * It never drops anything: it stops if the database already has tables, if config/config.php exists,
  * or if the app account already exists without --app-pass.
@@ -80,14 +77,10 @@ function ident(string $v, string $what): string
 $host = $opt['host'] ?? '127.0.0.1';
 $port = (int) ($opt['port'] ?? 3306);
 $adminUser = $opt['admin-user'] ?? 'root';
-$demo = isset($opt['demo']);
-$db = ident($opt['db'] ?? ($demo ? 'hpos_demo' : 'hpos'), 'Database name');
-if ($demo && !preg_match('/_(demo|scratch|test)$/', $db)) {
-    stop('--demo needs a database name ending in _demo, _scratch or _test.');
+if (isset($opt['demo'])) {
+    stop('Sample installations are no longer supported.');
 }
-if ($demo && isset($opt['no-config'])) {
-    stop('--demo needs config/config.php, so it cannot be combined with --no-config.');
-}
+$db = ident($opt['db'] ?? 'hpos', 'Database name');
 $appUser = ident($opt['app-user'] ?? 'hpos_app', 'App account name');
 $appHost = $opt['app-host'] ?? 'localhost';
 $email = $opt['admin-email'] ?? 'admin@himalayaplast.local';
@@ -100,15 +93,15 @@ echo "HPOS install\n\n";
 if (version_compare(PHP_VERSION, '8.0.0', '<')) {
     stop('PHP 8.0 or newer is required (this is ' . PHP_VERSION . ').');
 }
-foreach (['pdo_mysql', 'mbstring', 'json', 'openssl'] as $ext) {
+foreach (['pdo_mysql', 'mbstring', 'json', 'openssl', 'fileinfo'] as $ext) {
     if (!extension_loaded($ext)) {
         stop("PHP extension '$ext' is not loaded. Enable it in php.ini and run this again.");
     }
 }
 $files = glob($sqlDir . '/[0-9][0-9]_*.sql') ?: [];
 sort($files);
-if (count($files) < 20) {
-    stop('Expected the twenty SQL files in ' . $sqlDir . ' but found ' . count($files) . '.');
+if (count($files) < 29) {
+    stop('Expected at least 29 SQL files in ' . $sqlDir . ' but found ' . count($files) . '.');
 }
 if ($writeConfig && is_file($configFile)) {
     stop('config/config.php already exists, so this looks like an installed copy. Delete it first, or use --no-config.');
@@ -190,13 +183,8 @@ if ((int) $st->fetchColumn() > 0 && !$appPassGiven) {
 $q = fn (string $v): string => $pdo->quote($v);
 $acct = $q($appUser) . '@' . $q($appHost);
 $pdo->exec("CREATE USER IF NOT EXISTS $acct IDENTIFIED BY " . $q($appPass));
-if ($demo) {
-    $pdo->exec("GRANT ALL ON `$db`.* TO $acct");
-    echo OK . "Account '$appUser'@'$appHost' has full rights on `$db` (demo only)\n";
-} else {
-    $pdo->exec("GRANT EXECUTE ON `$db`.* TO $acct");
-    echo OK . "Account '$appUser'@'$appHost' can only run procedures on `$db`\n";
-}
+$pdo->exec("GRANT EXECUTE ON `$db`.* TO $acct");
+echo OK . "Account '$appUser'@'$appHost' can only run procedures on `$db`\n";
 
 // ---- 5. load the SQL files in order -----------------------------------------------------------------------------
 $tmpDir = sys_get_temp_dir();
@@ -241,7 +229,7 @@ $config = [
     'db' => ['host' => $host, 'port' => $port, 'name' => $db, 'user' => $appUser, 'pass' => $appPass, 'charset' => 'utf8mb4'],
     'session_hours' => 8,
     'debug' => false,
-    'setup_enabled' => true,
+    'setup_enabled' => false,
 ];
 if ($writeConfig) {
     $php = "<?php\n// Written by tools/install.php. Git-ignored. Keep it private.\nreturn " . var_export($config, true) . ";\n";
@@ -257,14 +245,8 @@ if ($writeConfig) {
 if ($writeConfig) {
     echo "\nServer check (tools/setup.php):\n";
     passthru(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/setup.php'), $rc);
-}
-
-// ---- 9. demo factory (only with --demo) -------------------------------------------------------------------------
-if ($demo) {
-    echo "\nLoading the demo factory (tools/demo_seed.php):\n";
-    passthru(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/demo_seed.php') . ' --as=' . escapeshellarg($email), $rc);
     if ($rc !== 0) {
-        stop('The demo loader failed (see above). The database itself is installed and usable without demo data.');
+        stop('Installation completed but server checks failed. Resolve them before use.');
     }
 }
 

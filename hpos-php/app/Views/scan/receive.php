@@ -3,14 +3,32 @@
 <section class="card card-narrow">
   <h2>From a purchase order</h2>
   <?php if ($orders): ?>
-    <form method="post" action="<?= e(url('/receipts')) ?>" enctype="multipart/form-data" data-confirm="Receive all quantities on this purchase order?">
+    <form method="get" action="<?= e(url('/stock/receive')) ?>">
+      <?= select_field('po','Purchase order',$order,$orders,['blank'=>'Choose…','required'=>true]) ?>
+      <button class="btn">Load remaining quantities</button>
+    </form>
+    <?php if ($balance): ?>
+    <form method="post" action="<?= e(url('/receipts')) ?>" enctype="multipart/form-data" data-confirm="Book the accepted quantities into stock?">
       <?= App\Core\Csrf::field() ?>
-      <?= select_field('purchase_order_id', 'Purchase order', $order, $orders, ['blank' => 'Choose…', 'required' => true]) ?>
+      <input type="hidden" name="purchase_order_id" value="<?= e($order) ?>">
+      <input type="hidden" name="previous" value="<?= (int)$balance[0]['receipt_count'] ?>">
+      <h3><?= e($orders[$order]) ?></h3>
+      <p class="muted">Only accepted quantities enter stock. Rejected or undelivered quantities stay open for replacement.</p>
+      <?php foreach ($balance as $b):
+        $key=$b['id'];
+        $options=['type'=>'number','step'=>'0.001','min'=>'0','max'=>$b['remaining'],'required'=>true]; ?>
+        <p><b><?= e($b['code'].' · '.$b['name']) ?></b> · <?= e(trim_zeros($b['remaining']).' '.$b['uom']) ?> remaining</p>
+        <div class="grid-2">
+          <div><?= field("accepted[$key]",'Accepted',trim_zeros($b['remaining']),$options) ?></div>
+          <div><?= field("rejected[$key]",'Rejected','0',$options) ?></div>
+        </div>
+      <?php endforeach; ?>
       <label for="receipt-photos">Receipt photos</label>
       <input id="receipt-photos" name="photos[]" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="receipt-photo-help" multiple required>
-      <p class="hint" id="receipt-photo-help">Add 1 to 3 photos, up to 2 MB each. Submit after confirming that the full order arrived.</p>
+      <p class="hint" id="receipt-photo-help">Add 1 to 3 photos, up to 2 MB each. Verify the quantities against this delivery.</p>
       <button class="btn btn-primary" type="submit">Save photos and receive stock</button>
     </form>
+    <?php endif; ?>
   <?php else: ?>
     <p class="muted">No submitted purchase orders are waiting to be received.</p>
   <?php endif; ?>
@@ -34,7 +52,7 @@
 <h2>Receipt history</h2>
 <div class="card flush">
 <table class="table">
-  <thead><tr><th>Receipt</th><th>Purchase order</th><th>Supplier</th><th>Date</th><th>Status</th></tr></thead>
+  <thead><tr><th>Receipt</th><th>Purchase order</th><th>Supplier</th><th>Date</th><th>Status</th><th class="row-tools">Actions</th></tr></thead>
   <tbody>
   <?php foreach ($receipts as $r): ?>
     <tr>
@@ -43,9 +61,10 @@
       <td><?= e($r['supplier_name']) ?></td>
       <td><?= e(fmt_dt($r['receipt_date'])) ?></td>
       <td><?= status_pill($r['status']) ?></td>
+      <td class="row-tools"><?= row_actions('/receipts/' . $r['id'], 'PurchaseOrders', $r['receipt_number'], false, false) ?></td>
     </tr>
   <?php endforeach; ?>
-  <?php if (!$receipts): ?><tr><td colspan="5" class="muted">No goods receipts yet.</td></tr><?php endif; ?>
+  <?php if (!$receipts): ?><tr><td colspan="6" class="muted">No goods receipts yet.</td></tr><?php endif; ?>
   </tbody>
 </table>
 </div>

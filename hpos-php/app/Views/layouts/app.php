@@ -2,6 +2,7 @@
 /** @var string $content @var string $title */
 $user = App\Core\Auth::user();
 $nav = require HPOS_ROOT . '/app/nav.php';
+$stages = require HPOS_ROOT . '/app/order_stages.php';
 $here = '/' . trim((string) preg_replace('#^' . preg_quote(base_path(), '#') . '#', '', (string) parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH)), '/');
 $isActive = static function (array $item) use ($here): bool {
     $under = static fn (string $p): bool => $here === $p || str_starts_with($here, $p . '/');
@@ -29,6 +30,7 @@ $dock = array_values(array_filter([
 <title><?= e($title) ?> · HPOS</title>
 <script src="<?= e(asset('js/theme.js')) ?>"></script>
 <link rel="stylesheet" href="<?= e(asset('css/app.css')) ?>">
+<link rel="stylesheet" href="<?= e(asset('css/journey.css')) ?>">
 <script src="<?= e(asset('js/app.js')) ?>" defer></script>
 </head>
 <body<?php if ($user): ?> data-base="<?= e(base_path()) ?>" data-csrf="<?= e(App\Core\Csrf::token()) ?>" data-poll="<?= e(url('/notifications/poll')) ?>" data-sw="<?= e(url('/sw.js')) ?>" data-push-status="<?= e(url('/push/status')) ?>" data-push-subscribe="<?= e(url('/push/subscribe')) ?>" data-push-unsubscribe="<?= e(url('/push/unsubscribe')) ?>" data-push-test="<?= e(url('/push/test')) ?>"<?php endif; ?>>
@@ -41,8 +43,13 @@ $dock = array_values(array_filter([
     <?php foreach ($nav as $group):
         $visible = array_values(array_filter($group['items'], static fn (array $i): bool => ($i['visible'] ?? true) && ($i['perm'] === null || can($i['perm'][0], $i['perm'][1]))));
         if (!$visible) { continue; }
-        $collapsed = !empty($group['collapsed']); ?>
-      <?php if ($collapsed): ?>
+        $stage = $group['stage'] ?? null;
+        $collapsed = $stage !== null || !empty($group['collapsed']);
+        $current = array_filter($visible, $isActive); ?>
+      <?php if ($stage !== null): ?>
+        <details class="nav-stage<?= $current ? ' current' : '' ?>"<?= $current ? ' open' : '' ?>>
+          <summary><span class="stage-no"><?= sprintf('%02d', $stage) ?></span><span><?= e($stages[$stage]) ?></span></summary>
+      <?php elseif ($collapsed): ?>
         <details<?= array_filter($visible, $isActive) ? ' open' : '' ?>>
           <summary class="nav-group"><?= e($group['group']) ?></summary>
       <?php elseif ($group['group'] !== null): ?>
@@ -63,13 +70,11 @@ $dock = array_values(array_filter([
         <span class="avatar"><?= e(initials($user['name'])) ?></span>
         <span class="who-text"><span class="who-name"><?= e($user['name']) ?></span><span class="who-role"><?= e($user['roles'] ?? 'Member') ?></span></span>
       </a>
+      <button class="icon-btn theme-toggle" type="button" data-theme-toggle title="Switch light or dark" aria-label="Switch light or dark theme"><?= icon('moon', 'icon-moon') ?><?= icon('sun', 'icon-sun') ?></button>
       <form method="post" action="<?= e(url('/logout')) ?>">
         <?= App\Core\Csrf::field() ?>
         <button class="icon-btn icon-btn-quiet" type="submit" title="Sign out" aria-label="Sign out"><?= icon('log-out') ?></button>
       </form>
-    </div>
-    <div class="foot-row">
-      <button class="icon-btn theme-toggle" type="button" data-theme-toggle title="Switch light or dark" aria-label="Switch light or dark theme"><?= icon('moon', 'icon-moon') ?><?= icon('sun', 'icon-sun') ?></button>
     </div>
   </div>
   <?php endif; ?>

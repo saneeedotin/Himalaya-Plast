@@ -7,7 +7,7 @@ Business rules live in the database; PHP only signs people in, calls stored proc
 
 | Need | Check |
 |---|---|
-| PHP 8.0 or newer with `pdo_mysql`, `mbstring`, `json` | `php tools/setup.php` or the `/setup` page |
+| PHP 8.0 or newer with `pdo_mysql`, `mbstring`, `json`, `openssl`, `fileinfo` | `php tools/setup.php` or the `/setup` page |
 | MySQL 8.0.16+ **or** MariaDB 10.6+ | the same check reports it |
 | HTTPS | without it the session cookie cannot carry the Secure flag |
 | Apache with `mod_rewrite` (or Nginx with the equivalent) | the `.htaccess` files do the rest |
@@ -37,19 +37,21 @@ On cPanel create these in MySQL Databases and add each user to the database with
 
 ## 3. Load the database
 
-Run the twenty files in order, **as `hpos_admin`** (phpMyAdmin, Adminer or the `mysql` client; the `DELIMITER` lines are handled):
+For existing databases, back up first and follow the [upgrade sequence](ORDER-JOURNEY-SETUP.md#database-rollout). For a fresh database, load all 29 files in order as `hpos_admin` using a client that handles `DELIMITER`.
 
     01_schema  02_views  03_core_procedures  04_masters_orders_production  05_buying_quality_dispatch
     06_accounts_alerts  07_read_procedures  08_triggers  09_seed  10_books  11_books_screens  12_qc_sheets
     13_job_checklist  14_planning  15_customer_insight  16_buying_advice  17_deadline_advice  18_machine_stock
-    19_qc_custom_fields  20_today  21_meeting_workflows
+    19_qc_custom_fields  20_today  21_meeting_workflows  22_order_journey  23_sales_pipeline
+    24_record_actions  25_production_schedule  26_production_runs  27_quality_control
+    28_factory_sheets  29_packing
 
 * Each file starts with `USE hpos;`. Edit that line if your database has another name (cPanel prefixes names, for example `acme_hpos`).
 * Binary logging: MySQL 8 refuses to create functions and triggers for an account without the SUPER privilege. If file 03 or 08 stops with
   "You do not have the SUPER privilege and binary logging is enabled", load those files as the host's root/admin account, or ask the host to
   set `log_bin_trust_function_creators=1`.
 * Re-running 03 to 08, 10 and 11 is safe (they drop and recreate; 10 only creates the book tables if missing). Do **not** re-run 01 on a database that has data.
-* Upgrading later: apply any file in `database/mysql/upgrades/` in date order, after re-running the changed `0x_*.sql` files.
+* Verify the assigned owner before allowing PO approvals or split shipments. See [owner setup](ORDER-JOURNEY-SETUP.md#select-the-owner).
 * **Adding the job checklist and the planning board to a database that already has data**: run `13_job_checklist.sql`; apply `upgrades/2026-11-planning.sql` (adds `job_cards.planned_start` and `planned_end`), then run `14_planning.sql`. Re-run `04_masters_orders_production.sql` too if you have not since the no-barcode receiving change (receiving without a barcode, and the mixing-check lot list).
 * **Adding the smart parts (files 15 to 20) to a database that already has data**: apply `upgrades/2026-11-buying-advice.sql` (adds `items.lead_time_days`, `reorder_qty`, `preferred_supplier_id`), then run `15` to `20` in order. Re-run `04_masters_orders_production.sql`, `06_accounts_alerts.sql` and `07_read_procedures.sql` first if you have not since this change (04: material taken from the machine's stock and the lot number made on receiving; 06: the new alerts and settings checks; 07: the reorder date on the customer list and page). Files 19 and 12 together replace the QC sheet's fixed columns with fields; 19 copies earlier readings across and can be run again. The suggestions need no setup, but they get better when each raw material has a lead time and each finished product has its limits.
 * **Adding the QC sheets to a database that already has data**: apply `upgrades/2026-11-qc-sheets.sql` (adds `items.colour`), then run `12_qc_sheets.sql`. Then set colour and limits on each finished-goods item (Items, the item page).

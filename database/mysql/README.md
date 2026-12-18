@@ -56,6 +56,16 @@ Also set `system_settings.company_gstin` (and `company_state_code`, default 24) 
 | 19_qc_custom_fields | the QC sheet the client shapes: what is measured (`qc_fields`), the header words (`qc_labels`), readings per field (`qc_sheet_values`), one sheet per machine, the machine board and the due-a-reading alert. Replaces 12's sheet procedures; load after 12. Copies earlier readings across, safe to run again |
 | 20_today | "What to do today": one list per person built from the parts above (`sp_today_suggestions`), showing only what the person may open |
 | 21_meeting_workflows | Miscellaneous items, purchase receipt photos, hourly handovers, active dies, and Quality and Dispatch progress for the Planning Board |
+| 22_order_journey | Customer PO documents, owner approval, planning and order history |
+| 23_sales_pipeline | Enquiries, quotation versions and submission of a customer PO against the agreed version |
+| 24_record_actions | Edit and delete controls for unconverted enquiries, leads and unsent quotation drafts |
+| 25_production_schedule | Machine and die scheduling, material allocation estimates, shortage purchases and work order links |
+| 26_production_runs | Job material issues and returns, recipe consumption, output history and provisional carton serials |
+| 27_quality_control | Production batch inspections, measurement snapshots, automatic holds and rework history |
+| 28_factory_sheets | Daily manufacturing dates, order start dates, supervisor names and reading serials |
+| 29_packing | Carton checks, per-product balances, leftover storage, packing slips and dispatch barcode links |
+
+For the upgrade from 21 or 22, follow the [order journey setup guide](../../docs/ORDER-JOURNEY-SETUP.md). It includes changes to earlier procedures.
 
 For an existing installation already on 20, run `15_customer_insight.sql`, `20_today.sql`, and `21_meeting_workflows.sql` in that order before deploying the updated PHP. Confirm each file targets the app's database. The receiving form supports up to three JPEG, PNG, or WebP photos of 2 MiB each and needs PHP `fileinfo`, `upload_max_filesize` of at least `2M`, and `post_max_size` of at least `8M`.
 

@@ -12,7 +12,7 @@ function Machine-Chunk($html, $code) { foreach ($c in ($html -split '<tbody clas
 Start-Dev
 try {
   $tag = -join ((65..90) | Get-Random -Count 5 | ForEach-Object { [char]$_ }); $t = $tag.ToLower()
-  $c = Get-Content "$root\config\dev-admin.txt"
+  $c = $creds
   $a = Sign-In $c[0] $c[1]; $s = $a.Session
   Ok 'admin login' ($a.Response.StatusCode -eq 303)
   foreach ($p in '/planning', '/planning?from=2026-01-05', '/planning?from=not-a-date') { $r = Get-Page $s $p; Ok "GET $p" ($r.StatusCode -eq 200 -and $r.Content -notmatch 'Something went wrong') "$($r.StatusCode)" }
@@ -32,6 +32,7 @@ try {
   Post $s '/scan/receive' '/scan/receive' @(@('item_code', "RM$tag"), @('qty', '30'), @('barcode', "BAG-$tag-1")) | Out-Null
   $r = Post $s '/orders/new' '/orders' @(@('customer_id', $cust), @('delivery_date', (In-Days 10)), @('approval_method', 'EMAIL'), @('notes', ''), @('item_id[]', $ids.fg), @('qty[]', '100'), @('rate[]', '40'))
   $A = Id $r.Location
+  Submit-PlannedOrder $s $A
   Post $s "/orders/$A" "/orders/$A/confirm" @(, @('approval_method', 'EMAIL')) | Out-Null
   $orderNo = [regex]::Match((Get-Page $s "/orders/$A").Content, 'SO-\d{4}-\d{5}').Value
   $woId = ([regex]::Matches((Get-Page $s '/work-orders').Content, "(?s)/work-orders/([0-9a-f-]{36})`"[^<]*</a></td>(?:(?!</tr>).)*$orderNo"))[0].Groups[1].Value

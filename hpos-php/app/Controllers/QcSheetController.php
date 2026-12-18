@@ -16,6 +16,22 @@ use App\Core\View;
  */
 final class QcSheetController extends Controller
 {
+    public static function serial(array $row): string
+    {
+        return ($row['serial_no'] !== null ? 'R-' : 'L-') . str_pad((string)($row['serial_no'] ?? $row['sr_no']),2,'0',STR_PAD_LEFT);
+    }
+
+    public static function columns(array $fields): array
+    {
+        $order = [];
+        foreach ($fields as $f) {
+            if ($f['code']==='FITTING') $order[] = null;
+            $order[] = $f;
+        }
+        if (!in_array(null,$order,true)) $order[] = null;
+        return $order;
+    }
+
     /** Header items in order, and where each comes from on the sheet row */
     public const HEADER = ['DIE_NO' => 'die_code', 'MFG_DATE' => 'mfg_date', 'BATCH_NO' => 'batch_number', 'DTD' => 'dtd', 'M_NO' => 'm_no',
         'PRODUCT_CODE' => 'item_code', 'COLOUR' => 'colour', 'METRES' => 'metres', 'X1' => 'x1', 'X2' => 'x2', 'X3' => 'x3'];
@@ -30,24 +46,25 @@ final class QcSheetController extends Controller
 
     public function create(): void
     {
-        $this->render('quality/sheets/form', $this->formData(['job_card_id' => $this->idParam('job_card'), 'mfg_date' => date('Y-m-d')]));
+        $this->render('quality/sheets/form', $this->formData(['job_card_id' => $this->idParam('job_card')]));
     }
 
     public function store(): void
     {
-        $row = ['job_card_id' => $this->str('job_card_id'), 'mfg_date' => $this->str('mfg_date'), 'dtd' => $this->str('dtd'), 'm_no' => $this->str('m_no'),
+        $row = ['job_card_id' => $this->str('job_card_id'), 'first'=>$this->str('first'), 'supervisor'=>$this->str('supervisor'), 'm_no' => $this->str('m_no'),
             'metres' => $this->str('metres'), 'colour' => $this->str('colour'), 'x1' => $this->str('x1'), 'x2' => $this->str('x2'), 'x3' => $this->str('x3')];
         $this->saving(function () use ($row) {
             if ($row['job_card_id'] === '') {
                 throw new AppError('Choose the job card this sheet is for.');
             }
-            if ($row['metres'] !== '' && (!is_numeric($row['metres']) || (float) $row['metres'] < 0)) {
-                throw new AppError('Metres must be a number, zero or more.');
+            if (!is_numeric($row['metres']) || (float) $row['metres'] <= 0) {
+                throw new AppError('Enter a positive length in metres per serial.');
             }
-            $id = (string) Db::callOut('sp_qc_sheet_open', [$this->uid(), $row['job_card_id'], $this->dateOrNull($row['dtd']), $row['m_no'] ?: null,
-                $this->dateOrNull($row['mfg_date']), $row['metres'] === '' ? null : $row['metres'], $row['colour'] ?: null,
-                $row['x1'] ?: null, $row['x2'] ?: null, $row['x3'] ?: null])[0];
-            Flash::success('QC sheet started. Add a reading about every half hour.');
+            if (!ctype_digit($row['first']) || (int)$row['first']<1 || (int)$row['first']>999999 || mb_strlen($row['supervisor'])>100) throw new AppError('Check serial and supervisor name.');
+            $id = (string) Db::callOut('sp_qc_daily_open', [$this->uid(), $row['job_card_id'], $row['m_no'] ?: null,
+                $row['metres'], $row['colour'] ?: null, $row['first'],
+                $row['supervisor'], json_encode([$row['x1'],$row['x2'],$row['x3']],JSON_THROW_ON_ERROR)])[0];
+            Flash::success('Today’s QC sheet is open.');
             redirect('/quality/sheets/' . $id);
         }, 'quality/sheets/form', $this->formData($row));
     }
@@ -72,7 +89,9 @@ final class QcSheetController extends Controller
                 $values[] = ['code' => (string) $code, 'value' => $value];
             }
         }
-        Db::callOut('sp_qc_sheet_add_row', [$this->uid(), $p['id'], $when, json_encode($values)]);
+        $payload = isset($_POST['serial']) ? ['supervisor'=>$this->str('supervisor'),'serial'=>(int)$this->str('serial'),
+            'carton'=>$this->str('carton'),'readings'=>$values] : $values;
+        Db::callOut('sp_qc_sheet_add_row', [$this->uid(), $p['id'], $when, json_encode($payload,JSON_THROW_ON_ERROR)]);
         Flash::success('Reading added.');
         redirect('/quality/sheets/' . $p['id']);
     }
@@ -114,22 +133,24 @@ final class QcSheetController extends Controller
         $out[] = $line;
         $out[] = [];
         $head = [strtoupper($L['SR_NO']['label'])];
-        foreach ($d['fields'] as $f) {
-            $head[] = strtoupper($f['label'] . ($f['unit'] ? ' (' . $f['unit'] . ')' : ''));
+        foreach (self::columns($d['fields']) as $f) {
+            $head[] = strtoupper($f ? $f['label'] . ($f['unit'] ? ' (' . $f['unit'] . ')' : '') : $L['DATE_TIME']['label']);
         }
-        array_push($head, strtoupper($L['DATE_TIME']['label']), strtoupper($L['AUTHORISED']['label']), 'OUT OF RANGE', 'VOID');
+        array_push($head, strtoupper($L['AUTHORISED']['label']), 'CARTON','RECORDED BY','OUT OF RANGE', 'VOID');
         $out[] = $head;
         foreach ($d['rows'] as $r) {
-            $row = ['L-' . str_pad((string) $r['sr_no'], 2, '0', STR_PAD_LEFT)];
-            foreach ($d['fields'] as $f) {
-                $row[] = self::cell($f, $d['values'][$r['id']][$f['code']] ?? null);
+            $row = [self::serial($r)];
+            foreach (self::columns($d['fields']) as $f) {
+                $row[] = $f ? self::cell($f, $d['values'][$r['id']][$f['code']] ?? null) : substr((string)$r['measured_at'],0,16);
             }
-            $row[] = substr((string) $r['measured_at'], 0, 16);
+            $row[] = $r['supervisor'] ?: $r['authorised_name'];
+            $row[] = $r['carton_serial'] ?? '';
             $row[] = $r['authorised_name'];
             $row[] = $r['out_params'] ? str_replace(',', ' ', (string) $r['out_params']) : '';
             $row[] = (int) $r['is_void'] === 1 ? 'VOID: ' . $r['void_reason'] : '';
             $out[] = $row;
         }
+        if ($s['start_serial']) $out[] = ['TOTAL METRES',$d['total']];
         Csv::send('qc_sheet_' . $s['sheet_number'] . '.csv', ['QC FORMAT', $s['sheet_number']], $out);
     }
 
@@ -162,8 +183,8 @@ final class QcSheetController extends Controller
             return '';
         }
         return match ($key) {
-            'MFG_DATE', 'DTD' => substr((string) $v, 0, 10),
-            'METRES' => fmt_num($v, 0),
+            'MFG_DATE', 'DTD' => date('d-m-Y',strtotime((string)$v)),
+            'METRES' => trim_zeros(fmt_num($v, 3)),
             default => (string) $v,
         };
     }
@@ -180,7 +201,12 @@ final class QcSheetController extends Controller
         foreach ($sets[3] ?? [] as $v) {
             $values[$v['row_id']][$v['field_code']] = $v;
         }
-        return ['s' => $this->must($sets[0][0] ?? null), 'rows' => $sets[1] ?? [], 'specs' => $specs, 'values' => $values, 'fields' => $sets[4] ?? [], 'labels' => $this->labels(), 'ctl' => $this];
+        $sheet = $this->must($sets[0][0] ?? null);
+        $rows = $sets[1] ?? [];
+        $count = count(array_filter($rows,static fn($r)=>!$r['is_void']));
+        return ['s'=>$sheet,'rows'=>$rows,'specs'=>$specs,'values'=>$values,'fields'=>$sets[4] ?? [],
+            'cartons'=>$sets[5] ?? [],'count'=>$count,'total'=>round($count*(float)$sheet['metres'],3),
+            'labels'=>$this->labels(),'ctl'=>$this];
     }
 
     /** @return array<string,array{label:string,visible:bool}> */
@@ -193,13 +219,16 @@ final class QcSheetController extends Controller
         return $out;
     }
 
-    private function dateOrNull(string $d): ?string
-    {
-        return preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) && strtotime($d) !== false ? $d : null;
-    }
-
     private function formData(array $row): array
     {
-        return ['title' => 'Start a QC sheet', 'row' => $row, 'jobCards' => Db::rows('sp_qc_job_card_pick', [$this->uid()]), 'labels' => $this->labels()];
+        $jobs=Db::rows('sp_qc_daily_jobs',[$this->uid()]);
+        $active=array_values(array_filter($jobs,static fn($j)=>$j['status']==='ACTIVE' && $j['batch_number']));
+        if (!$row['job_card_id'] && count($active)===1) $row['job_card_id']=$active[0]['job_card_id'];
+        $job=array_column($jobs,null,'job_card_id')[$row['job_card_id']] ?? [];
+        $row+=['m_no'=>$job['last_machine'] ?? $job['workstation_code'] ?? '', 'colour'=>$job['last_colour'] ?? $job['colour'] ?? '',
+            'first'=>$job['first_serial'] ?? 1,'supervisor'=>$job['supervisor'] ?? '',
+            'metres'=>trim_zeros($job['last_metres'] ?? $job['carton_m'] ?? '')];
+        return ['title'=>'Start a QC sheet','row'=>$row,'jobCards'=>$jobs,'job'=>$job,'labels'=>$this->labels(),'ctl'=>$this,
+            'fields'=>array_filter(Db::rows('sp_qc_field_list',[$this->uid()]),static fn($f)=>$f['is_active'])];
     }
 }

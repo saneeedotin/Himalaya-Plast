@@ -14,7 +14,7 @@ final class ExportController extends Controller
     {
         $orders = array_values(array_filter(
             Db::rows('sp_order_list', [$this->uid(), null]),
-            static fn (array $o): bool => !in_array($o['status'], ['DRAFT', 'PROFORMA_SENT', 'CANCELLED'], true)
+            static fn (array $o): bool => in_array($o['status'], ['CONFIRMED', 'APPROVED', 'IN_PRODUCTION', 'READY_TO_DISPATCH', 'DISPATCH_PREP', 'DISPATCHED', 'COMPLETED'], true)
         ));
         $this->render('exports/index', ['title' => 'Accounting exports', 'orders' => $orders]);
     }
@@ -39,12 +39,8 @@ final class ExportController extends Controller
         if (!$rows) {
             throw new AppError('This order has no lines to export.');
         }
-        // one row per item per delivery note: keep each distinct line once
-        $lines = [];
-        foreach ($rows as $r) {
-            $lines[$r['stock_item_name'] . '|' . $r['qty'] . '|' . $r['rate']] = $r;
-        }
-        $lines = array_values($lines);
+        // The procedure returns each order line once, even if two lines look identical.
+        $lines = $rows;
         $first = $lines[0];
         $company = 'Himalaya Plast';
         foreach (Db::rows('sp_settings_list', [$this->uid()]) as $s) {

@@ -10,7 +10,7 @@ function Run-Cron() { & $php "$root\tools\cron.php" | Out-Null; if ($LASTEXITCOD
 Start-Dev
 try {
   $tag = -join ((65..90) | Get-Random -Count 5 | ForEach-Object { [char]$_ }); $t = $tag.ToLower()
-  $c = Get-Content "$root\config\dev-admin.txt"
+  $c = $creds
   $a = Sign-In $c[0] $c[1]; $s = $a.Session
   Ok 'admin login' ($a.Response.StatusCode -eq 303)
   foreach ($p in '/', '/stock', '/stock?low=1', '/stock?tier=RAW_MATERIAL', '/stock/ledger', '/stock/batches', '/notifications', '/notifications?show=all', '/search', '/search?q=zz') {
@@ -88,7 +88,7 @@ try {
 
   # live notifications and Web Push
   $r = Get-Page $s '/notifications'
-  Ok 'notifications page: dry run offers an in-app preview without browser registration' ($r.Content -match 'data-push-preview' -and $r.Content -notmatch 'data-push-enable' -and $r.Content -match 'data-bell-count')
+  Ok 'notifications page: offers browser notification registration' ($r.Content -match 'data-push-enable' -and $r.Content -match 'data-bell-count')
   $r = Get-Page $s '/sw.js'
   Ok 'service worker: served as JavaScript and handles push and clicks' ($r.StatusCode -eq 200 -and $r.Content -match "addEventListener\('push'" -and $r.Content -match "addEventListener\('notificationclick'")
   $r = Get-Page $s '/notifications/poll'
@@ -132,6 +132,7 @@ try {
   $evCust = Id (Post $s '/customers/new' '/customers' @(@('name', "Event Co $tag"), @('gstin', ''), @('email', ''), @('phone', ''))).Location
   $evDue = (Get-Date).AddDays(20).ToString('yyyy-MM-dd')
   $evOrder = Id (Post $s '/orders/new' '/orders' @(@('customer_id', $evCust), @('delivery_date', $evDue), @('approval_method', 'EMAIL'), @('notes', ''), @('item_id[]', $ids.fg), @('qty[]', '10'), @('rate[]', '40'))).Location
+  Submit-PlannedOrder $s $evOrder
   Post $s "/orders/$evOrder" "/orders/$evOrder/confirm" @(@('approval_method', 'EMAIL')) | Out-Null
   $evNo = [regex]::Match((Get-Page $s "/orders/$evOrder").Content, 'SO-\d{4}-\d{5}').Value
   Ok 'event: confirming an order shows up for the administrator at once' ((Get-Page $s '/notifications?show=all').Content -match "Order $evNo confirmed")

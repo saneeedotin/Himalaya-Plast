@@ -36,12 +36,34 @@ $shortcuts = array_values(array_filter([
       <?php endif; ?>
     </div>
     <div class="hero-actions">
-      <?php if (can('SalesOrders', 'create')): ?><a class="btn btn-white" href="<?= e(url('/orders/new')) ?>"><?= icon('plus') ?>New sales order</a><?php endif; ?>
+      <?php if (can('SalesOrders', 'create')): ?><a class="btn btn-ghost" href="<?= e(url('/enquiries/new')) ?>">New enquiry</a><?php endif; ?>
+      <?php if (can('SalesOrders', 'create')): ?><a class="btn btn-white" href="<?= e(url('/customer-pos/new')) ?>"><?= icon('plus') ?>Upload customer PO</a><?php endif; ?>
       <?php if (can('Dispatch', 'read')): ?><a class="btn btn-ghost" href="<?= e(url('/dispatch')) ?>"><?= icon('truck') ?>Dispatch</a><?php endif; ?>
     </div>
   </div>
 </section>
 
+<?php if ($queue): ?>
+<div class="page-head">
+  <h2>Orders awaiting action</h2>
+  <a href="<?= e(url('/orders')) ?>">All orders →</a>
+</div>
+<div class="card flush">
+  <?php foreach ($queue as $task):
+    $action = match ($task['status']) {
+      'PENDING_APPROVAL' => $task['is_owner'] ? 'Review PO' : 'Awaiting ' . ($task['owner_name'] ?: 'owner'),
+      'PO_APPROVED' => 'Plan production',
+      'PLANNED' => $task['shortage'] ? 'Resolve shortage' : 'Check for release',
+      default => 'Correct PO',
+    }; ?>
+    <a class="po-task" href="<?= e(url('/orders/' . $task['id'])) ?>">
+      <span class="po-number"><?= e($task['po_number']) ?></span>
+      <span><b><?= e($task['customer_name']) ?></b><small><?= e($task['order_number']) ?> · Due <?= e(substr($task['delivery_date'], 0, 10)) ?></small></span>
+      <strong><?= e($action) ?> →</strong>
+    </a>
+  <?php endforeach; ?>
+</div>
+<?php endif; ?>
 <?php if ($shortcuts): ?>
 <div class="shortcuts">
   <?php foreach ($shortcuts as [$label, $sub, $path, $ico, $tone]): ?>

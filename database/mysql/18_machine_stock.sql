@@ -160,7 +160,8 @@ BEGIN
   SELECT name INTO v_name FROM users WHERE id = p_actor;
   START TRANSACTION;
     SELECT id INTO p_out_id FROM items WHERE id = p_item_id FOR UPDATE;
-    SET v_here = fn_machine_stock(p_workstation_id, p_item_id);
+    SET v_here = fn_machine_stock(p_workstation_id, p_item_id) -
+      (SELECT COALESCE(SUM(held),0) FROM v_run_lots WHERE workstation_id=p_workstation_id AND item_id=p_item_id);
     IF p_qty > v_here THEN
       SET v_msg = CONCAT('That machine only has ', TRIM(TRAILING '.' FROM TRIM(TRAILING '0' FROM FORMAT(GREATEST(v_here, 0), 3))), ' ', v_uom, ' to return');
       SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = v_msg;

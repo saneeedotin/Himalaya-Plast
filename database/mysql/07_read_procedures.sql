@@ -168,7 +168,9 @@ DROP PROCEDURE IF EXISTS sp_order_list $$
 CREATE PROCEDURE sp_order_list(IN p_actor CHAR(36), IN p_status VARCHAR(30))
 BEGIN
   CALL sp_require_permission(p_actor, 'SalesOrders', 'read');
-  SELECT * FROM v_order_summary WHERE p_status IS NULL OR status = p_status ORDER BY transaction_date DESC;
+  SELECT s.*,p.po_number,p.revision,EXISTS(SELECT 1 FROM workflow_owner WHERE user_id=p_actor) AS is_owner
+    FROM v_order_summary s LEFT JOIN customer_pos p ON p.order_id=s.id
+    WHERE p_status IS NULL OR s.status = p_status ORDER BY s.transaction_date DESC;
 END $$
 
 -- Result sets, in order:
@@ -203,7 +205,7 @@ BEGIN
   SELECT wo.*, fg.code AS fg_code, fg.name AS fg_name FROM work_orders wo
     JOIN items fg ON fg.id = wo.fg_item_id WHERE wo.sales_order_id = p_id ORDER BY wo.created_at;
 
-  SELECT * FROM v_job_card_live WHERE sales_order_id = p_id ORDER BY started_at;
+  SELECT * FROM v_run_summary WHERE sales_order_id = p_id ORDER BY started_at;
 
   SELECT sr.id, sr.item_id, i.code, i.name, i.uom, sr.quantity, sr.status
     FROM stock_reservations sr JOIN items i ON i.id = sr.item_id WHERE sr.sales_order_id = p_id;
@@ -219,12 +221,13 @@ BEGIN
    WHERE dn.sales_order_id = p_id ORDER BY cl.created_at;
 
   SELECT qi.* FROM quality_inspections qi
-   WHERE qi.batch_number IN (SELECT fg_batch_number FROM work_orders WHERE sales_order_id = p_id AND fg_batch_number IS NOT NULL)
-      OR qi.job_card_id IN (SELECT jc.id FROM job_cards jc JOIN work_orders w ON w.id = jc.work_order_id WHERE w.sales_order_id = p_id)
+   WHERE fn_can(p_actor,'QC','read') AND (
+       qi.batch_number IN (SELECT fg_batch_number FROM work_orders WHERE sales_order_id = p_id AND fg_batch_number IS NOT NULL)
+      OR qi.job_card_id IN (SELECT jc.id FROM job_cards jc JOIN work_orders w ON w.id = jc.work_order_id WHERE w.sales_order_id = p_id))
    ORDER BY qi.inspected_at DESC;
 
   SELECT id, invoice_number, status, total_amount, outstanding, due_date FROM sales_invoices
-   WHERE sales_order_id = p_id ORDER BY created_at;
+   WHERE sales_order_id = p_id AND fn_can(p_actor,'Accounts','read') ORDER BY created_at;
 END $$
 
 -- ----------------------------- buying ----------------------------------------
@@ -273,6 +276,7 @@ CREATE PROCEDURE sp_work_order_list(IN p_actor CHAR(36))
 BEGIN
   CALL sp_require_permission(p_actor, 'WorkOrders', 'read');
   SELECT wo.*, fg.code AS fg_code, fg.name AS fg_name, so.order_number,
+         EXISTS(SELECT 1 FROM production_slots s WHERE s.work_order_id=wo.id) AS linked_slot,
          ROUND(100 * wo.produced_qty / wo.planned_qty, 1) AS pct_complete
     FROM work_orders wo JOIN items fg ON fg.id = wo.fg_item_id
     LEFT JOIN sales_orders so ON so.id = wo.sales_order_id ORDER BY wo.created_at DESC;
@@ -282,7 +286,8 @@ DROP PROCEDURE IF EXISTS sp_work_order_get $$
 CREATE PROCEDURE sp_work_order_get(IN p_actor CHAR(36), IN p_id CHAR(36))
 BEGIN
   CALL sp_require_permission(p_actor, 'WorkOrders', 'read');
-  SELECT wo.*, fg.code AS fg_code, fg.name AS fg_name, so.order_number
+  SELECT wo.*, fg.code AS fg_code, fg.name AS fg_name, so.order_number,
+         EXISTS(SELECT 1 FROM production_slots s WHERE s.work_order_id=wo.id) AS linked_slot
     FROM work_orders wo JOIN items fg ON fg.id = wo.fg_item_id
     LEFT JOIN sales_orders so ON so.id = wo.sales_order_id WHERE wo.id = p_id;
   SELECT * FROM v_job_card_live WHERE work_order_id = p_id ORDER BY started_at;
@@ -299,7 +304,7 @@ DROP PROCEDURE IF EXISTS sp_shop_floor $$
 CREATE PROCEDURE sp_shop_floor(IN p_actor CHAR(36))
 BEGIN
   CALL sp_require_permission(p_actor, 'Production', 'read');
-  SELECT * FROM v_job_card_live WHERE status IN ('ACTIVE','QUEUED') ORDER BY workstation_code;
+  SELECT * FROM v_run_summary WHERE status IN ('ACTIVE','QUEUED') ORDER BY workstation_code,planned_start;
   SELECT * FROM workstations ORDER BY code;
 END $$
 
@@ -341,6 +346,8 @@ BEGIN
          b.physical_stock - b.packed_stock AS quantity
     FROM v_dispatch_batch_balance b JOIN items i ON i.id = b.item_id
    WHERE b.qc_status = 'PASS' AND b.physical_stock > b.packed_stock
+     AND NOT EXISTS (SELECT 1 FROM work_orders WHERE sales_order_id=p_order_id)
+     AND NOT EXISTS (SELECT 1 FROM work_orders w WHERE w.fg_batch_number=b.batch_number AND w.sales_order_id<>p_order_id)
      AND EXISTS (SELECT 1 FROM sales_order_items WHERE sales_order_id = p_order_id AND item_id = b.item_id)
    ORDER BY b.batch_number;
 END $$
@@ -359,9 +366,13 @@ DROP PROCEDURE IF EXISTS sp_delivery_note_get $$
 CREATE PROCEDURE sp_delivery_note_get(IN p_actor CHAR(36), IN p_id CHAR(36))
 BEGIN
   CALL sp_require_permission(p_actor, 'Dispatch', 'read');
-  SELECT dn.*, so.order_number FROM delivery_notes dn JOIN sales_orders so ON so.id = dn.sales_order_id WHERE dn.id = p_id;
-  SELECT cl.*, bt.batch_number, it.name AS item_name, it.uom
+  SELECT dn.*, so.order_number,p.weight_kg,p.storage_note,p.leftover_m,p.split_reason,
+    EXISTS(SELECT 1 FROM work_orders w WHERE w.sales_order_id=so.id) AS manufactured
+    FROM delivery_notes dn JOIN sales_orders so ON so.id=dn.sales_order_id
+    LEFT JOIN packing_slips p ON p.note_id=dn.id WHERE dn.id=p_id;
+  SELECT cl.*, bt.batch_number, it.name AS item_name, it.uom,x.serial,x.checked_kg,pc.printed_ref
     FROM carton_labels cl JOIN batches bt ON bt.id = cl.batch_id JOIN items it ON it.id = bt.item_id
+    LEFT JOIN packing_checks x ON x.label_id=cl.id LEFT JOIN production_cartons pc ON pc.serial=x.serial
    WHERE cl.delivery_note_id = p_id ORDER BY cl.carton_code;
 END $$
 
@@ -441,6 +452,10 @@ DROP PROCEDURE IF EXISTS sp_export_bookkeeper $$
 CREATE PROCEDURE sp_export_bookkeeper(IN p_actor CHAR(36), IN p_order_id CHAR(36), IN p_voucher_type VARCHAR(30))
 BEGIN
   CALL sp_require_permission(p_actor, 'Accounts', 'read');
+  IF NOT EXISTS (SELECT 1 FROM sales_orders WHERE id = p_order_id AND status IN
+      ('CONFIRMED','APPROVED','IN_PRODUCTION','READY_TO_DISPATCH','DISPATCH_PREP','DISPATCHED','COMPLETED')) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Only released orders can be exported';
+  END IF;
   IF p_voucher_type = 'MATERIAL_CONSUMPTION' THEN
     SELECT * FROM v_export_bookkeeper_consumption WHERE sales_order_id = p_order_id ORDER BY item_code;
   ELSE
@@ -453,9 +468,12 @@ DROP PROCEDURE IF EXISTS sp_export_tally $$
 CREATE PROCEDURE sp_export_tally(IN p_actor CHAR(36), IN p_order_id CHAR(36), IN p_delivery_note_id CHAR(36))
 BEGIN
   CALL sp_require_permission(p_actor, 'Accounts', 'read');
-  SELECT * FROM v_export_tally_sales
-   WHERE (p_order_id IS NOT NULL AND sales_order_id = p_order_id)
-      OR (p_order_id IS NULL AND delivery_note_id = p_delivery_note_id);
+  -- A voucher represents a whole order. Choose one copy of the lines after a split delivery.
+  SELECT v.* FROM v_export_tally_sales v JOIN sales_orders so ON so.id = v.sales_order_id
+   WHERE so.status IN ('CONFIRMED','APPROVED','IN_PRODUCTION','READY_TO_DISPATCH','DISPATCH_PREP','DISPATCHED','COMPLETED')
+     AND ((p_order_id IS NOT NULL AND v.sales_order_id = p_order_id AND
+           v.delivery_note_id <=> (SELECT MIN(id) FROM delivery_notes WHERE sales_order_id = p_order_id))
+       OR (p_order_id IS NULL AND v.delivery_note_id = p_delivery_note_id));
 END $$
 
 -- Global search box: customers, orders, items, suppliers, POs, batches
@@ -472,8 +490,9 @@ BEGIN
   END IF;
 
   SELECT * FROM (
-    SELECT 'ORDER' AS kind, id, order_number AS title, customer_name AS subtitle, CONCAT('/orders/', id) AS url
-      FROM sales_orders WHERE fn_can(p_actor,'SalesOrders','read') = 1 AND (order_number LIKE v_like OR customer_name LIKE v_like)
+    SELECT 'ORDER' AS kind, o.id, o.order_number AS title, CONCAT_WS(' · ',o.customer_name,p.po_number) AS subtitle, CONCAT('/orders/', o.id) AS url
+      FROM sales_orders o LEFT JOIN customer_pos p ON o.id=p.order_id
+     WHERE fn_can(p_actor,'SalesOrders','read') = 1 AND (o.order_number LIKE v_like OR o.customer_name LIKE v_like OR p.po_number LIKE v_like)
     UNION ALL
     SELECT 'CUSTOMER', id, name, IFNULL(NULLIF(gstin,''), IFNULL(email, IFNULL(phone,''))), CONCAT('/customers/', id)
       FROM customers WHERE fn_can(p_actor,'Customers','read') = 1 AND (name LIKE v_like OR gstin LIKE v_like OR email LIKE v_like OR phone LIKE v_like)

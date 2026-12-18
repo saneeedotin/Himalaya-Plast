@@ -6,6 +6,7 @@ namespace App\Controllers;
 use App\Core\AppError;
 use App\Core\Db;
 use App\Core\Flash;
+use App\Core\SlotPlanner;
 
 /**
  * The production planning board: machines down the side, days across the top, each planned job card a bar.
@@ -25,13 +26,21 @@ final class PlanningController extends Controller
             $d = strtotime("$monday +$i day");
             $days[] = ['date' => date('Y-m-d', $d), 'dow' => date('D', $d), 'day' => date('d', $d), 'weekend' => (int) date('N', $d) >= 6, 'today' => date('Y-m-d', $d) === $today];
         }
+        [$queue,$proposals] = can('SalesOrders','read') ? Db::call('sp_schedule_queue', [$this->uid()]) : [[],[]];
         $byMachine = [];
+        foreach ($proposals as $j) {
+            if ($j['planned_start'] <= $days[self::DAYS-1]['date'] && $j['planned_end'] >= $monday) {
+                $byMachine[$j['workstation_id']][] = $j;
+            }
+        }
         foreach ($sets[1] ?? [] as $j) {
             $byMachine[$j['workstation_id']][] = $j;
         }
         $rows = [];
         foreach ($sets[0] ?? [] as $ws) {
-            $rows[] = ['ws' => $ws, 'lanes' => $this->lanes($byMachine[$ws['id']] ?? [], $monday, $today)];
+            $jobs = $byMachine[$ws['id']] ?? [];
+            usort($jobs, static fn($a,$b) => $a['planned_start'] <=> $b['planned_start']);
+            $rows[] = ['ws' => $ws, 'lanes' => $this->lanes($jobs, $monday, $today)];
         }
         $canQuality = can('QC', 'read');
         $canDispatch = can('Dispatch', 'read');
@@ -43,8 +52,59 @@ final class PlanningController extends Controller
             'title' => 'Planning board', 'days' => $days, 'rows' => $rows, 'unplanned' => $sets[2] ?? [], 'from' => $monday,
             'prev' => date('Y-m-d', strtotime("$monday -7 day")), 'next' => date('Y-m-d', strtotime("$monday +7 day")),
             'thisWeek' => $this->monday($today), 'today' => $today,
-            'progress' => $progress, 'canQuality' => $canQuality, 'canDispatch' => $canDispatch,
+            'progress' => $progress, 'canQuality' => $canQuality, 'canDispatch' => $canDispatch, 'queue'=>$queue,
         ]);
+    }
+
+    public function schedule(array $p): void
+    {
+        $data = $this->scheduleData($p['id']);
+        $this->render('planning/schedule', $data);
+    }
+
+    public function scheduleSave(array $p): void
+    {
+        $id = $p['id'];
+        $data = $this->scheduleData($id);
+        $slots = [];
+        foreach ($data['lines'] as $l) {
+            $slot = ['line'=>$l['id']];
+            foreach (['machine','die','start','end'] as $key) {
+                $slot[$key] = (string)($_POST[$key][$l['id']] ?? '');
+            }
+            $slots[] = $slot;
+            $data['values'][$l['id']] = $slot;
+        }
+        $data['priority'] = $this->str('priority');
+        $data['plan']['plan_version'] = (int)$this->str('version');
+        $data['plan']['revision'] = (int)$this->str('revision');
+        $this->saving(function () use ($id, $data, $slots) {
+            $plan = $data['plan'];
+            Db::call('sp_schedule_save', [$this->uid(),$id,$plan['revision'],$plan['plan_version'],
+                $data['priority'],json_encode($slots, JSON_THROW_ON_ERROR)]);
+            Flash::success('Schedule saved. Stock will be reserved when the order is released.');
+            redirect('/orders/' . $id);
+        }, 'planning/schedule', $data);
+    }
+
+    private function scheduleData(string $id): array
+    {
+        [$header,$lines,$machines,$dies,$busy,$materials,$purchases] = Db::call('sp_schedule_detail', [$this->uid(),$id]);
+        if (!$header) {
+            throw new AppError('Only approved or planned orders can be scheduled. Reopen the planning board.');
+        }
+        $plan = $header[0];
+        $priority = $plan['priority'] ?: 'Normal';
+        $suggestions = SlotPlanner::suggest($lines,$machines,$busy,(float)$plan['speed'],date('Y-m-d'));
+        $values = $suggestions;
+        foreach ($lines as $line) {
+            if ($line['machine_id'] && empty($_GET['suggest'])) {
+                $values[$line['id']] = ['machine'=>$line['machine_id'], 'die'=>$line['die_id'],
+                    'start'=>$line['start_day'], 'end'=>$line['end_day']];
+            }
+        }
+        return compact('plan','priority','lines','machines','dies','busy','materials','purchases','id','values')
+            + ['title'=>'Schedule ' . $plan['order_number']];
     }
 
     public function edit(array $p): void

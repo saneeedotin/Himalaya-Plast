@@ -34,9 +34,101 @@ final class ShopFloorController extends Controller
             $stepsDone[$s['job_card_id']] = (int) $s['steps_done'];
         }
         $this->render('shop_floor/board', [
+            'reworks' => Db::rows('sp_rework_queue', [$this->uid()]),
             'title' => 'Shop floor', 'cards' => $sets[0] ?? [], 'workstations' => $sets[1] ?? [], 'openStops' => $open, 'reasons' => self::REASONS,
             'stepsDone' => $stepsDone, 'atMachine' => $atMachine,
         ]);
+    }
+
+    public function rework(array $p): void
+    {
+        $finish = $this->str('action') === 'FINISH';
+        if (mb_strlen($this->str('notes'))>500) throw new AppError('Use up to 500 characters for the correction.');
+        Db::call('sp_rework_step', [$this->uid(), $p['id'], $this->str('action'),
+            $finish ? $this->quantity('metres') : null, $this->nul('notes')]);
+        Flash::success($finish ? 'Correction recorded. Awaiting a fresh QC inspection.' : 'Rework started.');
+        redirect('/shop-floor#rework');
+    }
+
+    public function cartons(): void
+    {
+        $query = mb_substr(trim((string)($_GET['q'] ?? '')),0,100);
+        $this->render('shop_floor/cartons', [
+            'title' => 'Production cartons', 'query' => $query,
+            'rows' => Db::rows('sp_production_cartons', [$this->uid(), $query]),
+        ]);
+    }
+
+    public function run(array $p): void
+    {
+        $this->showRun($p['id'], false);
+    }
+
+    public function storeRun(array $p): void
+    {
+        $this->showRun($p['id'], true);
+    }
+
+    private function showRun(string $id, bool $store): void
+    {
+        $sets = Db::call('sp_run_detail', [$this->uid(), $id, (int)$store]);
+        $job = $this->must($sets[0][0] ?? null);
+        $lots = $held = [];
+        foreach ($sets[2] ?? [] as $lot) $lots[$lot['item_id']][] = $lot;
+        foreach ($sets[3] ?? [] as $lot) $held[$lot['item_id']][] = $lot;
+        $this->render('shop_floor/run', [
+            'title' => ($store ? 'Issue material' : 'Production') . ' · ' . $job['work_order_number'],
+            'job' => $job, 'store' => $store, 'needs' => $sets[1] ?? [], 'lots' => $lots, 'held' => $held,
+            'moves' => $sets[4] ?? [], 'boxes' => $sets[5] ?? [], 'entries' => $sets[6] ?? [],
+        ]);
+    }
+
+    private function quantity(string $key, bool $zero = false): string
+    {
+        $value = $this->str($key);
+        if (!preg_match('/^\d{1,13}(\.\d{1,3})?$/D', $value) || (!$zero && (float)$value <= 0)) {
+            throw new AppError('Check the quantity. Use up to three decimal places.');
+        }
+        return $value;
+    }
+
+    private function revision(): int
+    {
+        if (!ctype_digit($this->str('revision'))) throw new AppError('Reload the current job first.');
+        return (int)$this->str('revision');
+    }
+
+    public function transfer(array $p): void
+    {
+        $kind = $this->str('kind');
+        $batch = $this->str('batch');
+        if ($batch === '') throw new AppError('Select a material lot.');
+        Db::call('sp_run_transfer', [$this->uid(), $p['id'], $kind, $this->str('item'),
+            $batch === 'unbatched' ? null : $batch, $this->quantity('qty'), $this->revision()]);
+        Flash::success($kind === 'ISSUE' ? 'Material issued to the job.' : 'Unused material returned to Stores.');
+        redirect($this->backTo('/machine-stock'));
+    }
+
+    public function output(array $p): void
+    {
+        $type = $this->str('type');
+        $qty = $this->quantity('amount');
+        Db::call('sp_production_record', [$this->uid(), $p['id'], $type, $qty, $this->quantity('previous', true)]);
+        Flash::success($type === 'METERS' ? "Recorded $qty m and updated material balances." : "Recorded $qty kg of scrap.");
+        redirect('/job-cards/' . $p['id'] . '/run');
+    }
+
+    public function carton(array $p): void
+    {
+        $void = $this->nul('void_serial');
+        if (mb_strlen($this->str('printed')) > 60 || mb_strlen($this->str('reason')) > 200) {
+            throw new AppError('Check the printed serial or correction reason.');
+        }
+        $row = Db::row('sp_run_carton', [$this->uid(), $p['id'], $this->revision(), $this->nul('printed'),
+            $void ? null : $this->quantity('metres'), $void ? null : $this->quantity('weight'),
+            $void, $this->nul('reason')]);
+        Flash::success($row['serial'] . ($void ? ' voided. Its metres are available again.' : ' recorded for packing review.'));
+        redirect('/job-cards/' . $p['id'] . '/run#cartons');
     }
 
     /** Add metres or kg of scrap to a job card. */

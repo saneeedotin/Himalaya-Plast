@@ -16,7 +16,8 @@ $line = static function (array $l, array $batches): string {
     <button class="btn" type="submit">Show available batches</button>
   </form>
   <?php if (isset($orders[$row['order_id']]) && !$batches): ?>
-    <p>No QC-passed batches with unpacked stock are available for this order.</p>
+    <p>No QC-passed batches are available for manual packing. Verify production cartons in Stage 08.</p>
+    <a class="btn btn-primary" href="<?= e(url('/packing/'.$row['order_id'])) ?>">Verify cartons</a>
   <?php elseif ($batches): ?>
   <form method="post" action="<?= e(url('/dispatch')) ?>">
     <?= App\Core\Csrf::field() ?>

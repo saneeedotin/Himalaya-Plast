@@ -6,7 +6,7 @@ $kind = ['NEW' => 'warn', 'CONTACTED' => 'neutral', 'QUALIFIED' => 'ok', 'REJECT
 </div>
 <div class="card flush">
 <table class="table">
-  <thead><tr><th>Company</th><th>Contact</th><th>Material</th><th>Source</th><th>Status</th><th>Next follow-up</th><th></th></tr></thead>
+  <thead><tr><th>Company</th><th>Contact</th><th>Material</th><th>Source</th><th>Status</th><th>Next follow-up</th><th class="row-tools">Actions</th></tr></thead>
   <tbody>
   <?php foreach ($leads as $l): ?>
     <tr>
@@ -16,7 +16,7 @@ $kind = ['NEW' => 'warn', 'CONTACTED' => 'neutral', 'QUALIFIED' => 'ok', 'REJECT
       <td><?= e($l['source']) ?></td>
       <td><?= pill($l['status'], $kind[$l['status']] ?? 'neutral') ?></td>
       <td><?= e(fmt_dt($l['next_follow_up'])) ?></td>
-      <td class="actions"><?php if (can('Suppliers', 'update')): ?><a href="<?= e(url('/leads/' . $l['id'] . '/edit')) ?>">Edit</a><?php endif; ?></td>
+      <td class="row-tools"><?= row_actions('/leads/' . $l['id'],'Suppliers',$l['company_name'],view:false) ?></td>
     </tr>
   <?php endforeach; ?>
   <?php if (!$leads): ?><tr><td colspan="7" class="muted">No leads yet.</td></tr><?php endif; ?>

@@ -17,6 +17,9 @@ require __DIR__ . '/helpers.php';
 
 use App\Core\Config;
 
+if (PHP_SAPI !== 'cli') {
+    ini_set('display_errors', '0');
+}
 Config::load();
 
 date_default_timezone_set(Config::get('timezone', 'Asia/Kolkata'));

@@ -240,9 +240,17 @@ END $$
 DROP PROCEDURE IF EXISTS sp_qc_sheet_add_row $$
 CREATE PROCEDURE sp_qc_sheet_add_row(IN p_actor CHAR(36), IN p_sheet_id CHAR(36), IN p_measured_at DATETIME, IN p_values JSON, OUT p_out CHAR(36))
 BEGIN
+  DECLARE v_supervisor VARCHAR(100); DECLARE v_first INT; DECLARE v_serial INT;
+  DECLARE v_carton VARCHAR(60); DECLARE v_day DATE; DECLARE v_job CHAR(36);
   DECLARE v_status VARCHAR(10); DECLARE v_item CHAR(36); DECLARE v_sr INT; DECLARE v_name VARCHAR(190); DECLARE v_out VARCHAR(60); DECLARE v_n INT DEFAULT 0; DECLARE v_bad VARCHAR(120);
   DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
   CALL sp_require_permission(p_actor, 'QC', 'create');
+  IF JSON_TYPE(p_values)='OBJECT' THEN
+    SET v_supervisor=NULLIF(TRIM(p_values->>'$.supervisor'),'');
+    SET v_carton=NULLIF(p_values->>'$.carton','');
+    SET v_serial=p_values->>'$.serial';
+    SET p_values=p_values->'$.readings';
+  END IF;
   DROP TEMPORARY TABLE IF EXISTS tmp_qc_vals;
   CREATE TEMPORARY TABLE tmp_qc_vals (field_id CHAR(36) NOT NULL, code VARCHAR(30) NOT NULL, label VARCHAR(60) NOT NULL, kind VARCHAR(10) NOT NULL, choices VARCHAR(255) NULL,
     bad_values VARCHAR(255) NULL, raw_value VARCHAR(200) NOT NULL, num_value DECIMAL(14,4) NULL, is_bad TINYINT NOT NULL DEFAULT 0, PRIMARY KEY (field_id)) ENGINE=MEMORY;
@@ -268,6 +276,20 @@ BEGIN
     IF v_status <> 'OPEN' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'This sheet is closed. Start a new sheet to keep recording'; END IF;
     SELECT COALESCE(MAX(sr_no), 0) + 1 INTO v_sr FROM qc_sheet_rows WHERE sheet_id = p_sheet_id;
     IF v_sr > 100 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'A sheet holds up to 100 readings. Close it and start a new one'; END IF;
+    SELECT h.start_serial,s.mfg_date,s.job_card_id INTO v_first,v_day,v_job FROM qc_day_settings h
+      JOIN qc_sheets s ON s.id=h.sheet_id WHERE h.sheet_id=p_sheet_id;
+    IF v_first IS NOT NULL THEN
+      IF DATE(COALESCE(p_measured_at,NOW()))<>v_day OR CURDATE()<>v_day THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Open today’s sheet to record today’s readings.';
+      END IF;
+      IF v_supervisor IS NULL OR NOT (v_serial <=> v_first+v_sr-1) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Enter the supervisor and reload the latest serial before saving.';
+      END IF;
+      IF v_carton IS NOT NULL AND (NOT EXISTS(SELECT 1 FROM production_cartons WHERE serial=v_carton AND job_id=v_job AND void_at IS NULL FOR UPDATE)
+         OR EXISTS(SELECT 1 FROM qc_reading_refs x JOIN qc_sheet_rows r ON r.id=x.row_id WHERE x.carton_serial=v_carton AND r.is_void=0)) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Select an unlinked carton from the same job.';
+      END IF;
+    END IF;
     -- outside the product's limits, or a choice that counts as a fault
     UPDATE tmp_qc_vals v JOIN qc_fields f ON f.id = v.field_id JOIN qc_specs s ON s.item_id = v_item AND s.parameter = v.code SET v.is_bad = 1
      WHERE v.kind = 'NUMBER' AND f.has_limits = 1 AND ((s.min_value IS NOT NULL AND v.num_value < s.min_value) OR (s.max_value IS NOT NULL AND v.num_value > s.max_value));
@@ -279,6 +301,9 @@ BEGIN
     VALUES (p_out, p_sheet_id, v_sr, IFNULL(p_measured_at, NOW()), IF(v_out IS NULL, 0, 1), v_out, p_actor, IFNULL(v_name, 'Unknown'));
     INSERT INTO qc_sheet_values (row_id, field_id, num_value, text_value)
     SELECT p_out, field_id, num_value, IF(kind = 'NUMBER', NULL, LEFT(raw_value, 100)) FROM tmp_qc_vals;
+    IF v_first IS NOT NULL THEN
+      INSERT INTO qc_reading_refs VALUES(p_out,v_supervisor,v_serial,v_carton);
+    END IF;
   COMMIT;
   DROP TEMPORARY TABLE tmp_qc_vals;
 END $$
@@ -301,13 +326,15 @@ DROP PROCEDURE IF EXISTS sp_qc_sheet_get $$
 CREATE PROCEDURE sp_qc_sheet_get(IN p_actor CHAR(36), IN p_id CHAR(36))
 BEGIN
   CALL sp_require_permission(p_actor, 'QC', 'read');
-  SELECT s.*, i.code AS item_code, i.name AS item_name, d.code AS die_code, ws.code AS machine_code, ws.name AS machine_name,
+  SELECT s.*, h.start_serial,h.supervisor,CURDATE() AS today, i.code AS item_code, i.name AS item_name, d.code AS die_code, ws.code AS machine_code, ws.name AS machine_name,
          cu.name AS created_by_name, xu.name AS closed_by_name
     FROM qc_sheets s JOIN items i ON i.id = s.item_id LEFT JOIN dies d ON d.id = s.die_id LEFT JOIN workstations ws ON ws.id = s.workstation_id
     LEFT JOIN users cu ON cu.id = s.created_by_id LEFT JOIN users xu ON xu.id = s.closed_by_id
+    LEFT JOIN qc_day_settings h ON h.sheet_id=s.id
    WHERE s.id = p_id;
-  SELECT r.id, r.sr_no, r.measured_at, r.out_of_range, r.out_params, r.authorised_name, r.is_void, r.void_reason
-    FROM qc_sheet_rows r WHERE r.sheet_id = p_id ORDER BY r.sr_no;
+  SELECT r.id,r.sr_no,r.measured_at,r.out_of_range,r.out_params,r.authorised_name,r.is_void,r.void_reason,
+    x.serial_no,x.supervisor,x.carton_serial FROM qc_sheet_rows r LEFT JOIN qc_reading_refs x ON x.row_id=r.id
+    WHERE r.sheet_id=p_id ORDER BY r.sr_no;
   SELECT sp.parameter, sp.target, sp.min_value, sp.max_value FROM qc_specs sp JOIN qc_sheets s ON s.item_id = sp.item_id WHERE s.id = p_id;
   SELECT v.row_id, f.code AS field_code, v.num_value, v.text_value
     FROM qc_sheet_values v JOIN qc_fields f ON f.id = v.field_id JOIN qc_sheet_rows r ON r.id = v.row_id WHERE r.sheet_id = p_id;
@@ -315,6 +342,9 @@ BEGIN
     FROM qc_fields f
    WHERE f.is_active = 1 OR EXISTS (SELECT 1 FROM qc_sheet_values v JOIN qc_sheet_rows r ON r.id = v.row_id WHERE v.field_id = f.id AND r.sheet_id = p_id)
    ORDER BY f.sort_no, f.label;
+  SELECT c.serial,c.printed_ref,c.metres FROM production_cartons c JOIN qc_sheets s ON s.job_card_id=c.job_id
+    WHERE s.id=p_id AND c.void_at IS NULL AND NOT EXISTS(SELECT 1 FROM qc_reading_refs x JOIN qc_sheet_rows r
+      ON r.id=x.row_id WHERE x.carton_serial=c.serial AND r.is_void=0) ORDER BY c.serial;
 END $$
 
 -- The machines: each one's running job, its open QC sheet, and when the next reading is due
@@ -331,11 +361,11 @@ BEGIN
          (SELECT jc.started_at FROM job_cards jc WHERE jc.workstation_id = w.id AND jc.status = 'ACTIVE' ORDER BY jc.started_at DESC LIMIT 1) AS job_started,
          (SELECT jc.id FROM job_cards jc WHERE jc.workstation_id = w.id AND jc.status = 'ACTIVE' ORDER BY jc.started_at DESC LIMIT 1) AS job_card_id,
          (SELECT wo.fg_batch_number FROM job_cards jc JOIN work_orders wo ON wo.id = jc.work_order_id WHERE jc.workstation_id = w.id AND jc.status = 'ACTIVE' ORDER BY jc.started_at DESC LIMIT 1) AS batch_number,
-         (SELECT s.id FROM qc_sheets s WHERE s.workstation_id = w.id AND s.status = 'OPEN' ORDER BY s.created_at DESC LIMIT 1) AS sheet_id,
-         (SELECT s.sheet_number FROM qc_sheets s WHERE s.workstation_id = w.id AND s.status = 'OPEN' ORDER BY s.created_at DESC LIMIT 1) AS sheet_number,
-         (SELECT COUNT(*) FROM qc_sheets s JOIN qc_sheet_rows r ON r.sheet_id = s.id AND r.is_void = 0 WHERE s.workstation_id = w.id AND s.status = 'OPEN') AS readings,
-         (SELECT MAX(r.measured_at) FROM qc_sheets s JOIN qc_sheet_rows r ON r.sheet_id = s.id AND r.is_void = 0 WHERE s.workstation_id = w.id AND s.status = 'OPEN') AS last_reading,
-         (SELECT s.created_at FROM qc_sheets s WHERE s.workstation_id = w.id AND s.status = 'OPEN' ORDER BY s.created_at DESC LIMIT 1) AS sheet_started
+         (SELECT s.id FROM qc_sheets s WHERE s.workstation_id = w.id AND s.status = 'OPEN' AND (s.mfg_date=CURDATE() OR NOT EXISTS(SELECT 1 FROM qc_day_settings h WHERE h.sheet_id=s.id)) ORDER BY s.created_at DESC LIMIT 1) AS sheet_id,
+         (SELECT s.sheet_number FROM qc_sheets s WHERE s.workstation_id = w.id AND s.status = 'OPEN' AND (s.mfg_date=CURDATE() OR NOT EXISTS(SELECT 1 FROM qc_day_settings h WHERE h.sheet_id=s.id)) ORDER BY s.created_at DESC LIMIT 1) AS sheet_number,
+         (SELECT COUNT(*) FROM qc_sheets s JOIN qc_sheet_rows r ON r.sheet_id = s.id AND r.is_void = 0 WHERE s.workstation_id = w.id AND s.status = 'OPEN' AND (s.mfg_date=CURDATE() OR NOT EXISTS(SELECT 1 FROM qc_day_settings h WHERE h.sheet_id=s.id))) AS readings,
+         (SELECT MAX(r.measured_at) FROM qc_sheets s JOIN qc_sheet_rows r ON r.sheet_id = s.id AND r.is_void = 0 WHERE s.workstation_id = w.id AND s.status = 'OPEN' AND (s.mfg_date=CURDATE() OR NOT EXISTS(SELECT 1 FROM qc_day_settings h WHERE h.sheet_id=s.id))) AS last_reading,
+         (SELECT s.created_at FROM qc_sheets s WHERE s.workstation_id = w.id AND s.status = 'OPEN' AND (s.mfg_date=CURDATE() OR NOT EXISTS(SELECT 1 FROM qc_day_settings h WHERE h.sheet_id=s.id)) ORDER BY s.created_at DESC LIMIT 1) AS sheet_started
     FROM workstations w
     ) b ORDER BY b.code;
 END $$
@@ -349,7 +379,7 @@ BEGIN
   SELECT COUNT(*) INTO v_n FROM workstations w
    WHERE EXISTS (SELECT 1 FROM job_cards jc WHERE jc.workstation_id = w.id AND jc.status = 'ACTIVE' AND jc.started_at < NOW() - INTERVAL v_limit MINUTE)
      AND COALESCE((SELECT MAX(GREATEST(COALESCE(r.measured_at, s.created_at), s.created_at)) FROM qc_sheets s LEFT JOIN qc_sheet_rows r ON r.sheet_id = s.id AND r.is_void = 0
-                    WHERE s.workstation_id = w.id AND s.status = 'OPEN'), '1970-01-01') < NOW() - INTERVAL v_limit MINUTE;
+                    WHERE s.workstation_id = w.id AND s.status = 'OPEN' AND (s.mfg_date=CURDATE() OR NOT EXISTS(SELECT 1 FROM qc_day_settings h WHERE h.sheet_id=s.id))), '1970-01-01') < NOW() - INTERVAL v_limit MINUTE;
   CALL sp_notify_count('QC', 'readings-due', v_n, 'running machines are due a QC reading',
     'No QC reading has been taken on these machines for longer than the usual gap. Open QC machines to see which.', '/quality/machines', 'QC,Production');
 END $$

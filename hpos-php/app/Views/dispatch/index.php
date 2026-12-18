@@ -3,12 +3,12 @@
   <h1>Dispatch</h1>
   <div class="head-actions">
     <?php if ($order !== ''): ?><a class="btn" href="<?= e(url('/dispatch')) ?>">All delivery notes</a><?php endif; ?>
-    <?php if (can('Dispatch', 'create')): ?><a class="btn btn-primary" href="<?= e(url($order === '' ? '/dispatch/new' : '/dispatch/new?order=' . $order)) ?>">Pack an order</a><?php endif; ?>
+    <?php if (can('Dispatch', 'create')): ?><a class="btn btn-primary" href="<?= e(url('/packing'.($order ? '/'.$order : ''))) ?>">Pack an order</a><?php endif; ?>
   </div>
 </div>
 <div class="card flush">
 <table class="table">
-  <thead><tr><th>Delivery note</th><th>Order</th><th>Customer</th><th>Status</th><th class="num">Cartons loaded</th><th class="num">Quantity</th><th>Dispatched</th></tr></thead>
+  <thead><tr><th>Delivery note</th><th>Order</th><th>Customer</th><th>Status</th><th class="num">Cartons loaded</th><th class="num">Quantity</th><th>Dispatched</th><th class="row-tools">Actions</th></tr></thead>
   <tbody>
   <?php foreach ($notes as $n): ?>
     <tr>
@@ -17,11 +17,12 @@
       <td><?= e($n['customer_name']) ?></td>
       <td><?= status_pill($n['status']) ?></td>
       <td class="num"><?= (int) $n['scanned_cartons'] ?> / <?= (int) $n['total_cartons'] ?></td>
-      <td class="num"><?= e(fmt_num($n['total_qty'], 0)) ?></td>
+      <td class="num"><?= e(trim_zeros(fmt_num($n['total_qty'],3))) ?></td>
       <td><?= e(fmt_dt($n['dispatched_at'])) ?></td>
+      <td class="row-tools"><?= row_actions('/dispatch/' . $n['delivery_note_id'], 'Dispatch', $n['dn_number'], false, false) ?></td>
     </tr>
   <?php endforeach; ?>
-  <?php if (!$notes): ?><tr><td colspan="7" class="muted">No delivery notes yet.</td></tr><?php endif; ?>
+  <?php if (!$notes): ?><tr><td colspan="8" class="muted">No delivery notes yet.</td></tr><?php endif; ?>
   </tbody>
 </table>
 </div>

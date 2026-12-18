@@ -59,7 +59,7 @@ SELECT t.*,
                    (SELECT MAX(jc.planned_end) FROM job_cards jc JOIN work_orders wo ON wo.id = jc.work_order_id
                      WHERE wo.sales_order_id = o.id AND jc.status <> 'COMPLETED' AND jc.planned_end IS NOT NULL) AS planned_finish
               FROM sales_orders o
-             WHERE o.status IN ('DRAFT', 'PROFORMA_SENT', 'CONFIRMED', 'APPROVED', 'IN_PRODUCTION', 'READY_TO_DISPATCH', 'DISPATCH_PREP')
+             WHERE o.status IN ('DRAFT', 'PROFORMA_SENT', 'PENDING_APPROVAL', 'PO_APPROVED', 'PLANNED', 'CONFIRMED', 'APPROVED', 'IN_PRODUCTION', 'READY_TO_DISPATCH', 'DISPATCH_PREP')
           ) y
       ) z
   ) t;
@@ -80,7 +80,7 @@ CREATE PROCEDURE sp_order_health_list(IN p_actor CHAR(36))
 BEGIN
   CALL sp_require_permission(p_actor, 'SalesOrders', 'read');
   SELECT p.*, ROUND(100 * p.made_metres / NULLIF(p.total_metres, 0)) AS percent_made,
-         IF(p.status IN ('DRAFT', 'PROFORMA_SENT'), 1, 0) AS not_confirmed
+         IF(p.status IN ('DRAFT', 'PROFORMA_SENT', 'PENDING_APPROVAL', 'PO_APPROVED', 'PLANNED'), 1, 0) AS not_confirmed
     FROM v_order_projection p
    ORDER BY FIELD(p.health, 'LATE', 'AT_RISK', 'ON_TRACK', 'READY'), p.delivery_date;
 END $$

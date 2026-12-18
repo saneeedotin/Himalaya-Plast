@@ -13,7 +13,7 @@ function Download($session, $path) { $resp = $session.GetAsync("$base$path").Get
 Start-Dev
 try {
   $tag = -join ((65..90) | Get-Random -Count 5 | ForEach-Object { [char]$_ }); $t = $tag.ToLower()
-  $c = Get-Content "$root\config\dev-admin.txt"
+  $c = $creds
   $a = Sign-In $c[0] $c[1]; $s = $a.Session
   Ok 'admin login' ($a.Response.StatusCode -eq 303)
   foreach ($p in '/invoices', '/purchase-invoices', '/purchase-invoices/new', '/payments', '/payments/new', '/receivables', '/payables', '/exports', '/settings') {
@@ -47,6 +47,7 @@ try {
   $future = (Get-Date).AddDays(10).ToString('yyyy-MM-dd')
   $r = Post $s '/orders/new' '/orders' @(@('customer_id', $cust1), @('delivery_date', $future), @('approval_method', 'EMAIL'), @('notes', ''), @('item_id[]', $ids.fg), @('qty[]', '100'), @('rate[]', '40'))
   $A = Id $r.Location
+  Submit-PlannedOrder $s $A
   Post $s "/orders/$A" "/orders/$A/confirm" @(, @('approval_method', 'EMAIL')) | Out-Null
   $orderNo = [regex]::Match((Get-Page $s "/orders/$A").Content, 'SO-\d{4}-\d{5}').Value
   $woId = ([regex]::Matches((Get-Page $s '/work-orders').Content, "(?s)/work-orders/([0-9a-f-]{36})`"[^<]*</a></td>(?:(?!</tr>).)*$orderNo"))[0].Groups[1].Value

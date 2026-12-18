@@ -130,7 +130,7 @@ BEGIN
     IF v_status IS NULL THEN
       SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Purchase order not found';
     END IF;
-    IF v_status IN ('RECEIVED','CLOSED') THEN
+    IF v_status IN ('PARTIAL','RECEIVED','CLOSED') THEN
       SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Purchase order already received';
     END IF;
 
@@ -275,6 +275,10 @@ BEGIN
     SELECT id INTO v_item FROM items WHERE id = v_item FOR UPDATE;
     SELECT id, item_id, quantity INTO v_batch, v_item, v_batch_qty FROM batches
      WHERE batch_number = p_batch_number FOR UPDATE;
+    IF v_batch IS NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Choose an existing batch.'; END IF;
+    IF EXISTS(SELECT 1 FROM batches WHERE id=v_batch AND source='EXTRUSION') THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Use the production inspection form for this batch.';
+    END IF;
     -- Keep inspection order aligned with the batch lock when submissions overlap.
     SELECT GREATEST(NOW(3), COALESCE(MAX(inspected_at) + INTERVAL 1000 MICROSECOND, NOW(3)))
       INTO v_inspected_at FROM quality_inspections WHERE batch_number = p_batch_number;
@@ -368,6 +372,10 @@ BEGIN
   ) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Choose a finished-goods batch for an item on this order';
   END IF;
+  IF EXISTS(SELECT 1 FROM batches b JOIN work_orders w ON w.fg_batch_number=b.batch_number
+      WHERE b.id=p_batch_id AND w.sales_order_id IS NOT NULL AND w.sales_order_id<>p_order_id) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='This batch belongs to another order.';
+  END IF;
   IF NOT (v_status <=> 'PASS') THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'QC must pass this batch after its latest production before it can be packed or loaded';
   END IF;
@@ -416,6 +424,9 @@ BEGIN
     SELECT status, customer_name INTO v_status, v_customer FROM sales_orders WHERE id = p_sales_order_id FOR UPDATE;
     IF v_status IS NULL OR v_status NOT IN ('CONFIRMED','APPROVED','IN_PRODUCTION','READY_TO_DISPATCH','DISPATCH_PREP') THEN
       SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Choose an open, confirmed order to pack';
+    END IF;
+    IF EXISTS(SELECT 1 FROM work_orders WHERE sales_order_id=p_sales_order_id) THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Use verified packing for manufactured orders.';
     END IF;
     CALL sp_next_doc_no('DN', v_dn_no);
     SET p_dn_id = UUID();
@@ -470,6 +481,9 @@ BEGIN
       SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Choose an open, confirmed order to pack';
     END IF;
 
+    IF EXISTS(SELECT 1 FROM work_orders WHERE sales_order_id=p_order_id) THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Use verified packing for manufactured orders.';
+    END IF;
     SELECT id INTO v_dn FROM delivery_notes
      WHERE sales_order_id = p_order_id AND status = 'DRAFT' AND (p_note_id IS NULL OR id = p_note_id)
      ORDER BY created_at, id LIMIT 1;
@@ -485,6 +499,7 @@ BEGIN
 
     SELECT b.batch_id INTO v_batch FROM v_dispatch_batch_balance b
      WHERE b.qc_status = 'PASS' AND b.physical_stock - b.packed_stock >= p_quantity
+       AND NOT EXISTS (SELECT 1 FROM work_orders w WHERE w.fg_batch_number=b.batch_number AND w.sales_order_id<>p_order_id)
        AND EXISTS (SELECT 1 FROM sales_order_items WHERE sales_order_id = p_order_id AND item_id = b.item_id)
      ORDER BY EXISTS (SELECT 1 FROM carton_labels c WHERE c.delivery_note_id = v_dn AND c.batch_id = b.batch_id) DESC,
               EXISTS (SELECT 1 FROM work_orders wo WHERE wo.sales_order_id = p_order_id AND wo.fg_batch_number = b.batch_number) DESC,
@@ -595,6 +610,8 @@ BEGIN
         ) THEN
         UPDATE sales_orders SET status = 'DISPATCHED'
          WHERE id = v_so AND status IN ('IN_PRODUCTION','READY_TO_DISPATCH','DISPATCH_PREP','CONFIRMED','APPROVED');
+      ELSEIF NOT EXISTS(SELECT 1 FROM delivery_notes WHERE sales_order_id=v_so AND status='DRAFT') THEN
+        UPDATE sales_orders SET status='READY_TO_DISPATCH' WHERE id=v_so AND status='DISPATCH_PREP';
       END IF;
     END IF;
   COMMIT;

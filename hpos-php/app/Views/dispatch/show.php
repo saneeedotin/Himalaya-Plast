@@ -16,7 +16,11 @@ $draft = $dn['status'] === 'DRAFT'; ?>
     <div><dt>Order</dt><dd><a href="<?= e(url('/orders/' . $dn['sales_order_id'])) ?>"><?= e($dn['order_number']) ?></a></dd></div>
     <div><dt>Customer</dt><dd><?= e($dn['customer_name']) ?></dd></div>
     <div><dt>Cartons loaded</dt><dd><?= $scanned ?> / <?= count($cartons) ?></dd></div>
-    <div><dt>Total quantity</dt><dd><?= e(fmt_num($qty, 0)) ?> m</dd></div>
+    <div><dt>Total quantity</dt><dd><?= e(trim_zeros(fmt_num($qty,3))) ?> m</dd></div>
+    <?php if ($dn['weight_kg']!==null): ?>
+      <div><dt>Verified weight</dt><dd><?= e(trim_zeros(fmt_num($dn['weight_kg'],3))) ?> kg</dd></div>
+      <div><dt>Packing</dt><dd><a href="<?= e(url('/packing/'.$dn['sales_order_id'])) ?>">View checks and leftovers</a></dd></div>
+    <?php endif; ?>
     <div><dt>Transporter</dt><dd><?= e($dn['transporter_name'] ?: '-') ?></dd></div>
     <div><dt>Vehicle</dt><dd><?= e($dn['vehicle_number'] ?: '-') ?></dd></div>
     <div><dt>LR number</dt><dd><?= e($dn['lr_number'] ?: '-') ?></dd></div>
@@ -33,7 +37,9 @@ $draft = $dn['status'] === 'DRAFT'; ?>
   <?php foreach ($cartons as $c): $isLoaded = (int) $c['scanned'] === 1; ?>
     <tr>
       <?php if ($canLoad): ?><td><?php if (!$isLoaded): ?><input type="checkbox" name="cartons[]" value="<?= e($c['carton_code']) ?>" aria-label="Load carton <?= e($c['carton_code']) ?>"><?php endif; ?></td><?php endif; ?>
-      <td><?= e($c['carton_code']) ?></td><td><?= e($c['batch_number']) ?></td><td><?= e($c['item_name']) ?></td>
+      <td><?= e($c['carton_code']) ?></td><td><?= e($c['batch_number']) ?>
+        <?php if ($c['serial']): ?><br><small><?= e($c['serial'].($c['printed_ref']?' / '.$c['printed_ref']:'').' · '.trim_zeros($c['checked_kg']).' kg') ?></small><?php endif; ?>
+      </td><td><?= e($c['item_name']) ?></td>
       <td class="num"><?= e(fmt_num($c['quantity'], 3)) ?></td>
       <td><?= $isLoaded ? e(fmt_dt($c['scanned_at'])) . ((int) $c['dispatch_override'] === 1 ? ' ' . pill('Re-scan', 'warn') : '') : pill('Not yet', 'neutral') ?></td>
     </tr>
@@ -51,7 +57,7 @@ $draft = $dn['status'] === 'DRAFT'; ?>
 </form>
 <?php endif; ?>
 
-<?php if ($draft && can('Dispatch', 'create')): ?>
+<?php if ($draft && !$dn['manufactured'] && can('Dispatch', 'create')): ?>
 <section class="card">
   <h3>Add one carton</h3>
   <form method="post" action="<?= e(url("/dispatch/$id/cartons")) ?>" class="inline-form">

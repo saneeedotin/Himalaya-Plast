@@ -6,7 +6,7 @@ $modes = App\Controllers\PaymentController::MODES; ?>
 </div>
 <div class="card flush">
 <table class="table">
-  <thead><tr><th>Payment</th><th>Date</th><th>Party</th><th>Invoice</th><th>Mode</th><th>Reference</th><th>Status</th><th class="num">Amount</th><th></th></tr></thead>
+  <thead><tr><th>Payment</th><th>Date</th><th>Party</th><th>Invoice</th><th>Mode</th><th>Reference</th><th>Status</th><th class="num">Amount</th><th class="row-tools">Actions</th></tr></thead>
   <tbody>
   <?php foreach ($payments as $p): ?>
     <tr>
@@ -19,8 +19,8 @@ $modes = App\Controllers\PaymentController::MODES; ?>
       <td><?= status_pill($p['status']) ?></td>
       <td class="num"><?= e(fmt_num($p['amount'])) ?></td>
       <td class="actions">
-        <?php if ($p['status'] === 'DRAFT' && can('Accounts', 'update')): ?><?= action_form('/payments/' . $p['id'] . '/submit', 'Post', null, 'link') ?><?php endif; ?>
-        <?php if ($p['status'] !== 'CANCELLED' && can('Accounts', 'delete')): ?><?= action_form('/payments/' . $p['id'] . '/cancel', 'Cancel', 'Cancel this payment?', 'link') ?><?php endif; ?>
+        <?php if ($p['status'] === 'DRAFT' && can('Accounts', 'update')): ?><?= action_form('/payments/' . $p['id'] . '/submit', 'Post', null, 'btn') ?><?php endif; ?>
+        <?php if ($p['status'] !== 'CANCELLED' && can('Accounts', 'delete')): ?><?= action_form('/payments/' . $p['id'] . '/cancel', 'Cancel', 'Cancel this payment?', 'btn row-delete') ?><?php endif; ?>
       </td>
     </tr>
   <?php endforeach; ?>

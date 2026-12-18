@@ -12,7 +12,7 @@ $statuses = App\Controllers\WorkOrderController::STATUSES; ?>
 </nav>
 <div class="card flush">
 <table class="table">
-  <thead><tr><th>Work order</th><th>Item</th><th>Sales order</th><th>Status</th><th>Batch</th><th class="num">Planned</th><th class="num">Produced</th><th class="num">Done</th></tr></thead>
+  <thead><tr><th>Work order</th><th>Item</th><th>Sales order</th><th>Status</th><th>Batch</th><th class="num">Planned</th><th class="num">Produced</th><th class="num">Done</th><th class="row-tools">Actions</th></tr></thead>
   <tbody>
   <?php foreach ($workOrders as $w): ?>
     <tr>
@@ -24,9 +24,10 @@ $statuses = App\Controllers\WorkOrderController::STATUSES; ?>
       <td class="num"><?= e(fmt_num($w['planned_qty'], 0)) ?></td>
       <td class="num"><?= e(fmt_num($w['produced_qty'], 0)) ?></td>
       <td class="num"><?= e(fmt_num($w['pct_complete'], 1)) ?>%</td>
+      <td class="row-tools"><?= row_actions('/work-orders/' . $w['id'], 'WorkOrders', $w['work_order_number'], empty($w['linked_slot']), empty($w['linked_slot']) && (float)$w['produced_qty'] === 0.0, '#edit') ?></td>
     </tr>
   <?php endforeach; ?>
-  <?php if (!$workOrders): ?><tr><td colspan="8" class="muted">No work orders.</td></tr><?php endif; ?>
+  <?php if (!$workOrders): ?><tr><td colspan="9" class="muted">No work orders.</td></tr><?php endif; ?>
   </tbody>
 </table>
 </div>

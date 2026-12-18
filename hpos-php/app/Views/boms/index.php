@@ -5,7 +5,7 @@
 </div>
 <div class="card flush">
 <table class="table">
-  <thead><tr><th>BOM</th><th>Finished good</th><th class="num">Output</th><th class="num">Scrap</th><th class="num">Materials</th></tr></thead>
+  <thead><tr><th>BOM</th><th>Finished good</th><th class="num">Output</th><th class="num">Scrap</th><th class="num">Materials</th><th class="row-tools">Actions</th></tr></thead>
   <tbody>
   <?php foreach ($boms as $b): ?>
     <tr>
@@ -14,9 +14,10 @@
       <td class="num"><?= e(fmt_num($b['output_qty'], 3)) ?></td>
       <td class="num"><?= e(fmt_num((float) $b['scrap_factor'] * 100, 2)) ?>%</td>
       <td class="num"><?= (int) $b['material_count'] ?></td>
+      <td class="row-tools"><?= row_actions('/boms/' . $b['id'], 'BOMs', $b['name']) ?></td>
     </tr>
   <?php endforeach; ?>
-  <?php if (!$boms): ?><tr><td colspan="5" class="muted">No BOMs yet.</td></tr><?php endif; ?>
+  <?php if (!$boms): ?><tr><td colspan="6" class="muted">No BOMs yet.</td></tr><?php endif; ?>
   </tbody>
 </table>
 </div>

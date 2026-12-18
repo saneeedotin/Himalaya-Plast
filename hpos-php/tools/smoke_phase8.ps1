@@ -17,7 +17,7 @@ Start-Dev
 try {
   $tag = -join ((65..90) | Get-Random -Count 5 | ForEach-Object { [char]$_ }); $t = $tag.ToLower()
   $today = (Get-Date).ToString('yyyy-MM-dd')
-  $c = Get-Content "$root\config\dev-admin.txt"
+  $c = $creds
   $a = Sign-In $c[0] $c[1]; $s = $a.Session
   Ok 'admin login' ($a.Response.StatusCode -eq 303)
   $pages = @('/books', '/books/reports', '/books/accounts', '/books/accounts/new', '/books/ledger', '/books/opening', '/books/vouchers', '/books/vouchers/new',

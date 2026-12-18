@@ -26,12 +26,14 @@ final class ScanController extends Controller
         }
         if ($canReadOrders && can('PurchaseOrders', 'update')) {
             foreach (Db::rows('sp_po_list', [$this->uid()]) as $po) {
-                if ($po['status'] === 'SUBMITTED') {
+                if (in_array($po['status'], ['SUBMITTED','PARTIAL'], true)) {
                     $orders[$po['id']] = $po['po_number'] . ' · ' . $po['supplier_name'];
                 }
             }
         }
+        $selected = $this->idParam('po');
         $this->render('scan/receive', [
+            'balance'=>isset($orders[$selected]) ? Db::rows('sp_receipt_balance',[$this->uid(),$selected]) : [],
             'title' => 'Receive materials', 'canReceive' => $canReceive, 'canReadOrders' => $canReadOrders,
             'item' => (string) ($_GET['item'] ?? ''), 'order' => $this->idParam('po'), 'items' => $items, 'orders' => $orders,
             'receipts' => $canReadOrders ? Db::rows('sp_grn_list', [$this->uid()]) : [],

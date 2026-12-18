@@ -16,7 +16,7 @@ $statuses = App\Controllers\CustomerLeadController::STATUSES; ?>
 </nav>
 <div class="card flush">
 <table class="table">
-  <thead><tr><th>Company</th><th>Contact</th><th>Phone</th><th>Source</th><th>Status</th><th>Next follow-up</th><th>Owner</th><th></th></tr></thead>
+  <thead><tr><th>Company</th><th>Contact</th><th>Phone</th><th>Source</th><th>Status</th><th>Next follow-up</th><th>Owner</th><th class="row-tools">Actions</th></tr></thead>
   <tbody>
   <?php foreach ($leads as $l): $due = $l['next_follow_up'] && substr((string) $l['next_follow_up'], 0, 16) <= date('Y-m-d H:i') && in_array($l['status'], ['NEW', 'CONTACTED', 'QUOTED'], true); ?>
     <tr>
@@ -30,7 +30,8 @@ $statuses = App\Controllers\CustomerLeadController::STATUSES; ?>
       <td class="actions">
         <?php if ($l['converted_customer_id']): ?><a href="<?= e(url('/customers/' . $l['converted_customer_id'])) ?>">Customer</a>
         <?php else: ?>
-          <?php if (can('Customers', 'update')): ?><a href="<?= e(url('/customer-leads/' . $l['id'] . '/edit')) ?>">Edit</a><?php endif; ?>
+          <?php if (can('Customers', 'update')): ?><a class="btn row-edit" href="<?= e(url('/customer-leads/' . $l['id'] . '/edit')) ?>">Edit</a><?php endif; ?>
+          <?php if (can('Customers','delete')): ?><?= action_form('/customer-leads/' . $l['id'] . '/delete','Delete','Delete lead ' . $l['company_name'] . '?','btn row-delete') ?><?php endif; ?>
           <?php if (can('Customers', 'create') && $l['status'] !== 'LOST'): ?><?= action_form('/customer-leads/' . $l['id'] . '/convert', 'Convert to customer', 'Turn this lead into a customer?', 'btn btn-quiet') ?><?php endif; ?>
         <?php endif; ?>
       </td>

@@ -7,6 +7,13 @@ Thumbs.db
 # Local tooling
 .claude/
 .playwright-mcp/
+__pycache__/
+*.pyc
+
+# Private customer documents
+/BookKeeper_*.csv
+/WhatsApp Image *.jpeg
+/PO COPY*.pdf
 
 # Backups and logs
 *.sql.gz

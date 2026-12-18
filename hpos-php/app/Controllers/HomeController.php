@@ -18,6 +18,10 @@ final class HomeController
             static fn (array $n): bool => $n['status'] === 'UNREAD'
         )), 0, 5);
         // what to do today: suggestions only, each linking to the screen where a person acts
-        View::render('home', ['title' => 'Home', 'user' => Auth::user(), 'kpi' => $kpi, 'alerts' => $alerts, 'todo' => Db::rows('sp_today_suggestions', [Auth::id()])]);
+        View::render('home', [
+            'title' => 'Home', 'user' => Auth::user(), 'kpi' => $kpi, 'alerts' => $alerts,
+            'todo' => Db::rows('sp_today_suggestions', [Auth::id()]),
+            'queue' => can('SalesOrders', 'read') ? Db::rows('sp_order_queue', [Auth::id()]) : [],
+        ]);
     }
 }

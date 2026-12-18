@@ -5,6 +5,7 @@ $canTick = can('Production', 'create') && $job['status'] !== 'COMPLETED'; ?>
 <div class="page-head">
   <h1><?= e($job['workstation_code']) ?> checklist <?= status_pill($job['status']) ?></h1>
   <div class="head-actions">
+    <a class="btn btn-primary" href="<?= e(url("/job-cards/$id/run")) ?>">Production run</a>
     <a class="btn" href="<?= e(url('/shop-floor')) ?>">Shop floor</a>
     <a class="btn" href="<?= e(url('/work-orders/' . $job['work_order_id'])) ?>"><?= e($job['work_order_number']) ?></a>
   </div>

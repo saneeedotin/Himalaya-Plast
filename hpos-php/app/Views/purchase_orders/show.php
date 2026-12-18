@@ -38,7 +38,7 @@ $canUpdate = can('PurchaseOrders', 'update'); ?>
     <?php if ($po['status'] === 'DRAFT'): ?>
       <form method="post" action="<?= e(url("/purchase-orders/$id/status")) ?>" class="inline"><?= App\Core\Csrf::field() ?><input type="hidden" name="status" value="SUBMITTED"><button class="btn btn-primary" type="submit">Submit to supplier</button></form>
     <?php endif; ?>
-    <?php if ($po['status'] === 'SUBMITTED'): ?>
+    <?php if (in_array($po['status'],['SUBMITTED','PARTIAL'],true)): ?>
       <a class="btn" href="<?= e(url('/stock/receive?po=' . $id)) ?>">Receive materials</a>
     <?php endif; ?>
     <form method="post" action="<?= e(url("/purchase-orders/$id/status")) ?>" class="inline" data-confirm="Close this purchase order without receiving?"><?= App\Core\Csrf::field() ?><input type="hidden" name="status" value="CLOSED"><button class="btn btn-quiet" type="submit">Close</button></form>

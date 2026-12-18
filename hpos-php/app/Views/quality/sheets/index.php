@@ -17,7 +17,7 @@ $q = static fn (array $extra): string => '/quality/sheets' . (($keep = array_fil
 </nav>
 <div class="card flush">
 <table class="table">
-  <thead><tr><th>Sheet</th><th>Machine</th><th>Batch</th><th>Product</th><th>Die</th><th>Made</th><th>Status</th><th class="num">Readings</th><th class="num">Out of range</th></tr></thead>
+  <thead><tr><th>Sheet</th><th>Machine</th><th>Batch</th><th>Product</th><th>Die</th><th>Made</th><th>Status</th><th class="num">Readings</th><th class="num">Out of range</th><th class="row-tools">Actions</th></tr></thead>
   <tbody>
   <?php foreach ($sheets as $s): ?>
     <tr>
@@ -30,9 +30,10 @@ $q = static fn (array $extra): string => '/quality/sheets' . (($keep = array_fil
       <td><?= pill($s['status'] === 'OPEN' ? 'Open' : 'Closed', $s['status'] === 'OPEN' ? 'warn' : 'ok') ?></td>
       <td class="num"><?= (int) $s['readings'] ?></td>
       <td class="num"><?= (int) $s['out_of_range'] > 0 ? pill((string) (int) $s['out_of_range'], 'fail') : '0' ?></td>
+      <td class="row-tools"><?= row_actions('/quality/sheets/' . $s['id'], 'QC', $s['sheet_number'], false, false) ?></td>
     </tr>
   <?php endforeach; ?>
-  <?php if (!$sheets): ?><tr><td colspan="9" class="muted">No QC sheets yet. Start one on a running job; add a reading about every half hour.</td></tr><?php endif; ?>
+  <?php if (!$sheets): ?><tr><td colspan="10" class="muted">No QC sheets yet. Start one on a running job; add a reading about every half hour.</td></tr><?php endif; ?>
   </tbody>
 </table>
 </div>

@@ -11,7 +11,7 @@ Start-Dev
 try {
   $tag = -join ((65..90) | Get-Random -Count 5 | ForEach-Object { [char]$_ }); $t = $tag.ToLower()
   $today = (Get-Date).ToString('yyyy-MM-dd')
-  $c = Get-Content "$root\config\dev-admin.txt"
+  $c = $creds
   $a = Sign-In $c[0] $c[1]; $s = $a.Session
   Ok 'admin login' ($a.Response.StatusCode -eq 303)
   foreach ($p in '/quality/sheets', '/quality/sheets/new', '/quality') { $r = Get-Page $s $p; Ok "GET $p" ($r.StatusCode -eq 200 -and $r.Content -notmatch 'Something went wrong') "$($r.StatusCode)" }
@@ -32,6 +32,7 @@ try {
   $future = (Get-Date).AddDays(10).ToString('yyyy-MM-dd')
   $r = Post $s '/orders/new' '/orders' @(@('customer_id', $cust), @('delivery_date', $future), @('approval_method', 'EMAIL'), @('notes', ''), @('item_id[]', $ids.fg), @('qty[]', '100'), @('rate[]', '40'))
   $A = Id $r.Location
+  Submit-PlannedOrder $s $A
   Post $s "/orders/$A" "/orders/$A/confirm" @(, @('approval_method', 'EMAIL')) | Out-Null
   $orderNo = [regex]::Match((Get-Page $s "/orders/$A").Content, 'SO-\d{4}-\d{5}').Value
   $woId = ([regex]::Matches((Get-Page $s '/work-orders').Content, "(?s)/work-orders/([0-9a-f-]{36})`"[^<]*</a></td>(?:(?!</tr>).)*$orderNo"))[0].Groups[1].Value
@@ -40,8 +41,8 @@ try {
   $jc = [regex]::Match($card, '/job-cards/([0-9a-f-]{36})/status').Groups[1].Value
   Ok 'setup: a job card exists' ($jc -ne '')
   $r = Get-Page $s '/quality/sheets/new'
-  Ok 'new sheet: the job is offered (no batch yet)' ($r.Content -match "WS$tag" -and $r.Content -match 'no batch yet')
-  $r = Post $s '/quality/sheets/new' '/quality/sheets' @(@('job_card_id', $jc), @('mfg_date', $today))
+  Ok 'new sheet: the job is shown without output' ($r.Content -match "WS$tag" -and $r.Content -match 'No output yet')
+  $r = Post $s '/quality/sheets/new' '/quality/sheets' @(@('job_card_id', $jc), @('first','36'), @('supervisor','Shift Lead'), @('metres','800'))
   Ok 'new sheet: a job without a batch is refused with the reason' ($r.StatusCode -eq 422 -and $r.Content -match 'no batch yet')
   Post $s '/shop-floor' "/job-cards/$jc/status" @(@('status', 'ACTIVE'), @('back', '/shop-floor')) | Out-Null
   Post $s '/shop-floor' '/production/log' @(@('job_card_id', $jc), @('type', 'METERS'), @('amount', '10'), @('back', '/shop-floor')) | Out-Null
@@ -63,31 +64,38 @@ try {
   Ok 'new sheet: the job is preselected from the link' ($r.Content -match "value=`"$jc`" selected")
   $r = Post $s '/quality/sheets/new' '/quality/sheets' @(@('job_card_id', ''), @('mfg_date', $today))
   Ok 'new sheet: no job is refused' ($r.StatusCode -eq 422 -and $r.Content -match 'Choose the job card')
-  $r = Post $s '/quality/sheets/new' '/quality/sheets' @(@('job_card_id', $jc), @('mfg_date', $today), @('dtd', $today), @('m_no', 'M-04'), @('metres', '800'), @('colour', ''))
+  $r = Post $s '/quality/sheets/new' '/quality/sheets' @(@('job_card_id', $jc), @('mfg_date', $today), @('dtd', $today), @('first','36'), @('supervisor','Shift Lead'), @('m_no', 'M-04'), @('metres', '800'), @('colour', ''))
   Ok 'new sheet: started' ($r.StatusCode -eq 303 -and $r.Location -match '/quality/sheets/[0-9a-f-]{36}'); $sh = Id $r.Location
   $r = Get-Page $s "/quality/sheets/$sh"
-  Ok 'sheet: header has number, batch, product, colour from the item, metres, M number' ($r.Content -match 'QS-\d{4}-\d{5}' -and $r.Content -match 'BATCH-FG-' -and $r.Content -match "FG$tag" -and $r.Content -match '(?s)Colour</dt><dd>\s*Black' -and $r.Content -match '(?s)Metres</dt><dd>\s*800' -and $r.Content -match 'M-04')
-  Ok 'sheet: the limits are listed and the add-reading form is there' ($r.Content -match 'Limits: Pin size 4.9 to 5.1' -and $r.Content -match 'Weight 28 to 30' -and $r.Content -match 'name="v\[PIN\]"' -and $r.Content -match 'name="v\[FITTING\]"' -and $r.Content -match 'Add reading')
+  Ok 'sheet: header has number, batch, product, colour from the item, metres, M number' ($r.Content -match 'QS-\d{4}-\d{5}' -and $r.Content -match 'BATCH-FG-' -and $r.Content -match "FG$tag" -and $r.Content -match 'data-paper="colour">Black' -and $r.Content -match 'data-paper="metres">800' -and $r.Content -match 'M-04')
+  Ok 'sheet: the limits are listed and the add-reading form is there' ($r.Content -match 'Product limits · Pin size 4.9 to 5.1' -and $r.Content -match 'Weight 28 to 30' -and $r.Content -match 'name="v\[PIN\]"' -and $r.Content -match 'name="v\[FITTING\]"' -and $r.Content -match 'Add reading')
+  $stamp = (Get-Date).ToString('dd-MM-yyyy')
+  Ok 'sheet: order start and manufacturing day are filled' ($r.Content -match ('data-paper="dtd">'+$stamp) -and $r.Content -match ('data-paper="mfg_date">'+$stamp))
 
   # readings
-  Post $s "/quality/sheets/$sh" "/quality/sheets/$sh/rows" @(@('v[PIN]', '5.00'), @('v[WIDTH]', '11.50'), @('v[LEG]', '6.02'), @('v[WEIGHT]', '28.7'), @('measured_at', (Get-Date).ToString('yyyy-MM-ddTHH:mm')), @('v[FITTING]', 'OK')) | Out-Null
+  Post $s "/quality/sheets/$sh" "/quality/sheets/$sh/rows" @(@('serial','36'), @('supervisor','Shift Lead'), @('v[PIN]', '5.00'), @('v[WIDTH]', '11.50'), @('v[LEG]', '6.02'), @('v[WEIGHT]', '28.7'), @('measured_at', (Get-Date).ToString('yyyy-MM-ddTHH:mm')), @('v[FITTING]', 'OK')) | Out-Null
   $r = Get-Page $s "/quality/sheets/$sh"
-  Ok 'reading: L-01 added, in range, signed with initials' ($r.Content -match 'L-01' -and $r.Content -match '>5<' -and $r.Content -notmatch 'class="num out"' -and (Flash-Of $r.Content) -match 'Reading added')
-  Post $s "/quality/sheets/$sh" "/quality/sheets/$sh/rows" @(@('v[PIN]', '5.30'), @('v[WEIGHT]', '27.5'), @('measured_at', ''), @('v[FITTING]', 'NOT_OK')) | Out-Null
+  Ok 'reading: R-36 added, in range, with supervisor' ($r.Content -match 'R-36' -and $r.Content -match '>5<' -and $r.Content -match '>Shift Lead<' -and $r.Content -notmatch 'class="out"' -and (Flash-Of $r.Content) -match 'Reading added')
+  $inspectUrl = [regex]::Match($r.Content, '/quality/new\?batch=[^"]+&amp;row=[0-9a-f-]{36}').Value.Replace('&amp;','&')
+  $inspection = Get-Page $s $inspectUrl
+  Ok 'batch inspection opens with the selected serial and supervisor' ($inspection.StatusCode -eq 200 -and $inspection.Content -match 'R-36 · Shift Lead' -and $inspection.Content -match 'name="row_id"')
+  Post $s "/quality/sheets/$sh" "/quality/sheets/$sh/rows" @(@('serial','37'), @('supervisor','Shift Lead'), @('v[PIN]', '5.30'), @('v[WEIGHT]', '27.5'), @('measured_at', ''), @('v[FITTING]', 'NOT_OK')) | Out-Null
   $r = Get-Page $s "/quality/sheets/$sh"
-  Ok 'reading: L-02 out of range is highlighted and the page warns' ($r.Content -match 'L-02' -and ([regex]::Matches($r.Content, 'class="num out"')).Count -eq 2 -and $r.Content -match '1 reading is outside the limits')
+  Ok 'reading: R-37 out of range is highlighted and the page warns' ($r.Content -match 'R-37' -and ([regex]::Matches($r.Content, 'class="out"')).Count -eq 3 -and $r.Content -match '1 reading is outside the limits')
   $n = Get-Page $s '/notifications'
   Ok 'reading: an alert was raised for QC' ($n.Content -match 'QC reading out of range')
   Post $s "/quality/sheets/$sh" "/quality/sheets/$sh/rows" @(@('v[PIN]', 'abc')) | Out-Null
   Ok 'reading: text instead of a number is refused' ((Flash-Of (Get-Page $s "/quality/sheets/$sh").Content) -match 'must be a number')
   Post $s "/quality/sheets/$sh" "/quality/sheets/$sh/rows" @(@('v[PIN]', '')) | Out-Null
   Ok 'reading: an empty reading is refused' ((Flash-Of (Get-Page $s "/quality/sheets/$sh").Content) -match 'at least one reading')
-  Post $s "/quality/sheets/$sh" "/quality/sheets/$sh/rows" @(@('v[PIN]', '5'), @('v[FITTING]', 'MAYBE')) | Out-Null
+  Post $s "/quality/sheets/$sh" "/quality/sheets/$sh/rows" @(@('serial','40'), @('supervisor','Shift Lead'), @('v[PIN]', '5'), @('v[FITTING]', 'MAYBE')) | Out-Null
   Ok 'reading: an unknown fitting result is refused' ((Flash-Of (Get-Page $s "/quality/sheets/$sh").Content) -match 'listed choices')
-  Post $s "/quality/sheets/$sh" "/quality/sheets/$sh/rows" @(@('v[PIN]', '5'), @('measured_at', (Get-Date).AddDays(2).ToString('yyyy-MM-ddTHH:mm'))) | Out-Null
+  Post $s "/quality/sheets/$sh" "/quality/sheets/$sh/rows" @(@('serial','40'), @('supervisor','Shift Lead'), @('v[PIN]', '5'), @('measured_at', (Get-Date).AddDays(2).ToString('yyyy-MM-ddTHH:mm'))) | Out-Null
   Ok 'reading: a time in the future is refused' ((Flash-Of (Get-Page $s "/quality/sheets/$sh").Content) -match 'future')
 
   # voiding
+  $sheetRow = "(?s)/quality/sheets/$sh`"(?:(?!</tr>).)*"
+  Ok 'list: the second reading is flagged before voiding' ((Get-Page $s '/quality/sheets').Content -match ($sheetRow + 'pill pill-fail">1</span>'))
   $page = (Get-Page $s "/quality/sheets/$sh").Content
   $row2 = ([regex]::Matches($page, "/quality/sheets/$sh/rows/([0-9a-f-]{36})/void"))[1].Groups[1].Value
   Post $s "/quality/sheets/$sh" "/quality/sheets/$sh/rows/$row2/void" @(, @('reason', '')) | Out-Null
@@ -95,26 +103,26 @@ try {
   Post $s "/quality/sheets/$sh" "/quality/sheets/$sh/rows/$row2/void" @(, @('reason', "Typed 5.30 by mistake $tag")) | Out-Null
   $r = Get-Page $s "/quality/sheets/$sh"
   Ok 'void: the reading stays, struck through, with the reason; the warning is gone' ($r.Content -match 'class="void"' -and $r.Content -match "Void: Typed 5.30 by mistake $tag" -and $r.Content -notmatch 'is outside the limits')
-  Post $s "/quality/sheets/$sh" "/quality/sheets/$sh/rows" @(@('v[PIN]', '5.02'), @('v[WEIGHT]', '29.1')) | Out-Null
-  Ok 'reading: the next one is L-03 (a voided number is not reused)' ((Get-Page $s "/quality/sheets/$sh").Content -match 'L-03')
+  Post $s "/quality/sheets/$sh" "/quality/sheets/$sh/rows" @(@('serial','38'), @('supervisor','Shift Lead'), @('v[PIN]', '5.02'), @('v[WEIGHT]', '29.1')) | Out-Null
+  Ok 'reading: the next one is R-38 (a voided number is not reused)' ((Get-Page $s "/quality/sheets/$sh").Content -match 'R-38')
 
   # print and CSV
   $r = Get-Page $s "/quality/sheets/$sh/print"
-  Ok 'print: laid out like the paper sheet' ($r.StatusCode -eq 200 -and $r.Content -match 'DIE NO\.' -and $r.Content -match 'MANF\. DATE' -and $r.Content -match 'PRODUCT CODE' -and $r.Content -match 'LEG \(L\) SIZE' -and $r.Content -match 'LABEL APPROVED BY' -and $r.Content -match 'L-03' -and $r.Content -match 'data-print')
-  Ok 'print: padded to 25 rows' (([regex]::Matches($r.Content, '<tr')).Count -ge 25 + 3)
+  Ok 'print: laid out like the paper sheet' ($r.StatusCode -eq 200 -and $r.Content -match 'DIE NO\.' -and $r.Content -match 'MANF\. DATE' -and $r.Content -match 'PRODUCT CODE' -and $r.Content -match 'LEG \(L\) SIZE' -and $r.Content -match 'LABEL APPROVED BY' -and $r.Content -match 'R-38' -and $r.Content -match 'data-print')
+  Ok 'print: padded to 35 rows' (([regex]::Matches($r.Content, '<tr')).Count -ge 35 -and $r.Content -match '2 × 800 = 1,600 m')
   $d = Download $s "/quality/sheets/$sh/csv"
   $csv = [Text.Encoding]::UTF8.GetString($d.Bytes).Replace('"', '')
-  Ok "CSV: a download in the client's column order, with the void reading marked" ($d.StatusCode -eq 200 -and $d.Type -match 'text/csv' -and $d.Disposition -match 'attachment' -and $csv -match 'SR NO\.,PIN SIZE,WIDTH SIZE,LEG \(L\) SIZE,WEIGHT,FITTING,DATE/TIME,AUTHORISED' -and $csv -match 'L-03' -and $csv -match "VOID: Typed 5.30")
+  Ok "CSV: a download in the client's column order, with the void reading marked" ($d.StatusCode -eq 200 -and $d.Type -match 'text/csv' -and $d.Disposition -match 'attachment' -and $csv -match 'SR NO\.,PIN SIZE,WIDTH SIZE,LEG \(L\) SIZE,WEIGHT,DATE/TIME,FITTING,AUTHORISED' -and $csv -match 'R-38' -and $csv -match "VOID: Typed 5.30")
 
   # closing
   Post $s "/quality/sheets/$sh" "/quality/sheets/$sh/close" @() | Out-Null
   $r = Get-Page $s "/quality/sheets/$sh"
   Ok 'close: the sheet is Closed and has no entry form or close button' ($r.Content -match 'Closed' -and $r.Content -notmatch 'Add reading' -and $r.Content -notmatch 'Close sheet')
-  Post $s "/quality/sheets/$sh" "/quality/sheets/$sh/rows" @(@('v[PIN]', '5')) | Out-Null
+  Post $s "/quality/sheets/$sh" "/quality/sheets/$sh/rows" @(@('serial','40'), @('supervisor','Shift Lead'), @('v[PIN]', '5')) | Out-Null
   Ok 'close: a reading cannot be added afterwards' ((Flash-Of (Get-Page $s "/quality/sheets/$sh").Content) -match 'closed')
   Ok 'list: shown under Closed, not under Open' ((Get-Page $s '/quality/sheets?status=CLOSED').Content -match "/quality/sheets/$sh" -and (Get-Page $s '/quality/sheets?status=OPEN').Content -notmatch "/quality/sheets/$sh")
   $r = Get-Page $s '/quality/sheets'
-  Ok 'list: counts one out-of-range reading and two good ones' ($r.Content -match "QS-\d{4}-\d{5}" -and $r.Content -match 'pill pill-fail')
+  Ok 'list: the two valid readings remain and the void reading is excluded' ($r.Content -match ($sheetRow + '<td class="num">2</td>\s*<td class="num">0</td>'))
   Ok 'unknown sheet ids are 404' ((Get-Page $s '/quality/sheets/not-an-id').StatusCode -eq 404 -and (Get-Page $s '/quality/sheets/not-an-id/print').StatusCode -eq 404)
   Ok 'the inspection pages still work next to the sheets' ((Get-Page $s '/quality/new').StatusCode -eq 200 -and (Get-Page $s '/quality/not-an-id').StatusCode -eq 404)
 
@@ -123,17 +131,17 @@ try {
   foreach ($u in @(@('qc', 'QC'), @('mgr', 'Manager'), @('sales', 'Sales'), @('op', 'Operator'))) {
     Post $s '/users/new' '/users' @(@('name', "$($u[0]) $tag"), @('email', "$($u[0]).$t@test.local"), @('password', 'Role-Test-Pass-1'), @('roles[]', (Role-Id $page $u[1]))) | Out-Null
   }
-  $r = Post $s '/quality/sheets/new' '/quality/sheets' @(@('job_card_id', $jc), @('mfg_date', $today)); $sh2 = Id $r.Location
+  $r = Post $s '/quality/sheets/new' '/quality/sheets' @(@('job_card_id', $jc), @('first','39'),@('supervisor','Shift Lead'),@('metres','800')); $sh2 = Id $r.Location
   $qc = (Sign-In "qc.$t@test.local" 'Role-Test-Pass-1').Session
   Ok 'QC: can open the sheets, the new form and a sheet' ((Get-Page $qc '/quality/sheets').StatusCode -eq 200 -and (Get-Page $qc '/quality/sheets/new').StatusCode -eq 200 -and (Get-Page $qc "/quality/sheets/$sh2").Content -match 'Add reading')
-  Post $qc "/quality/sheets/$sh2" "/quality/sheets/$sh2/rows" @(@('v[PIN]', '5.01')) | Out-Null
+  Post $qc "/quality/sheets/$sh2" "/quality/sheets/$sh2/rows" @(@('serial','39'), @('supervisor','Shift Lead'), @('v[PIN]', '5.01')) | Out-Null
   $r = Get-Page $qc "/quality/sheets/$sh2"
-  Ok 'QC: adds a reading signed with their own name' ($r.Content -match 'L-01' -and $r.Content -match "title=`"qc $tag`"")
+  Ok 'QC: adds a reading signed with their own name' ($r.Content -match 'R-39' -and $r.Content -match "title=`"qc $tag`"")
   Ok 'QC: cannot change the product limits (403)' ((Post $qc '/items' "/items/$($ids.fg)/specs" @(, @('colour', 'Red'))).StatusCode -eq 403)
   $mgr = (Sign-In "mgr.$t@test.local" 'Role-Test-Pass-1').Session
   $r = Get-Page $mgr "/quality/sheets/$sh2"
   Ok 'Manager: reads a sheet but has no entry form' ($r.StatusCode -eq 200 -and $r.Content -notmatch 'Add reading' -and (Get-Page $mgr '/quality/sheets/new').StatusCode -eq 403)
-  Ok 'Manager: adding a reading is 403' ((Post $mgr "/quality/sheets/$sh2" "/quality/sheets/$sh2/rows" @(@('v[PIN]', '5'))).StatusCode -eq 403)
+  Ok 'Manager: adding a reading is 403' ((Post $mgr "/quality/sheets/$sh2" "/quality/sheets/$sh2/rows" @(@('serial','40'), @('supervisor','Shift Lead'), @('v[PIN]', '5'))).StatusCode -eq 403)
   $sales = (Sign-In "sales.$t@test.local" 'Role-Test-Pass-1').Session
   Ok 'Sales: no QC sheets at all' ((Get-Page $sales '/quality/sheets').StatusCode -eq 403 -and (Get-Page $sales "/quality/sheets/$sh/print").StatusCode -eq 403 -and (Download $sales "/quality/sheets/$sh/csv").StatusCode -eq 403)
   $op = (Sign-In "op.$t@test.local" 'Role-Test-Pass-1').Session

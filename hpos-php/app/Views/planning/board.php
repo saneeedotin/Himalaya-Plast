@@ -10,7 +10,36 @@ $cls = static fn (array $j): string => $j['status'] === 'COMPLETED' ? 'plan-done
     <a class="btn" href="<?= e(url('/work-orders')) ?>">Work orders</a>
   </div>
 </div>
-<p class="plan-legend"><span class="plan-key plan-queued">Planned</span> <span class="plan-key plan-active">Running</span> <span class="plan-key plan-done">Done</span> <span class="plan-key plan-late">Late</span> <span class="muted">Two weeks from <?= e(date('j M', strtotime($from))) ?>. Click a bar to change its dates or machine.</span></p>
+<?php if (can('SalesOrders','read')): ?>
+<div class="journey-head"><h2>Orders awaiting release</h2><span class="po-number"><?= count($queue) ?></span>
+  <a href="<?= e(url('/orders')) ?>">Sales orders →</a></div>
+<section class="card flush planning-queue">
+  <?php foreach ($queue as $q):
+    $path = '/planning/orders/' . $q['id'];
+    $late = ($q['finish'] ?: date('Y-m-d')) > $q['due'];
+    $material = match (true) {
+      (bool)$q['missing']=>'Missing recipe', (bool)$q['changed']=>'Recipe changed',
+      (bool)$q['buy_count']=>$q['buy_count'] . ' to buy', (bool)$q['short_count']=>'Awaiting supply',
+      default=>'Covered from stock',
+    };
+  ?>
+    <div class="queue-order">
+      <div><a href="<?= e(url('/orders/' . $q['id'])) ?>"><?= e($q['order_number']) ?></a>
+        <small><?= e($q['customer_name']) ?></small></div>
+      <div><b><?= e(trim_zeros($q['qty'])) ?> m</b><small><?= e($q['priority'] ?? 'Set priority') ?></small></div>
+      <div>Due <?= e($q['due']) ?><small><?= $q['finish'] ? 'Finish ' . e($q['finish']) : 'No slot yet' ?> <?= $late ? pill('Late','fail') : '' ?></small></div>
+      <div><?= pill($material,$q['missing'] || $q['changed'] || $q['short_count'] ? 'warn' : 'ok') ?></div>
+      <div class="row-actions">
+        <a class="btn" href="<?= e(url('/orders/' . $q['id'])) ?>">View</a>
+        <a class="btn btn-primary" href="<?= e(url($path)) ?>"><?= can('WorkOrders','create') ? ($q['finish'] ? 'Edit plan' : 'Plan order') : 'Check stock' ?></a>
+      </div>
+    </div>
+  <?php endforeach; ?>
+  <?php if (!$queue): ?><p class="po-task muted">No orders waiting. Approved POs appear here automatically.</p><?php endif; ?>
+</section>
+<?php endif; ?>
+<h2>Machine schedule</h2>
+<p class="plan-legend"><span class="plan-key plan-proposed">Proposed</span> <span class="plan-key plan-queued">Planned</span> <span class="plan-key plan-active">Running</span> <span class="plan-key plan-done">Done</span> <span class="plan-key plan-late">Late</span> <span class="muted">Two weeks from <?= e(date('j M', strtotime($from))) ?>. Click a bar to change its dates or machine.</span></p>
 <div class="card flush">
 <table class="table plan-board">
   <thead>
@@ -27,8 +56,8 @@ $cls = static fn (array $j): string => $j['status'] === 'COMPLETED' ? 'plan-done
         <?php if ($c[0] === 'gap'): ?>
           <td colspan="<?= (int) $c[1] ?>" class="plan-gap"></td>
         <?php else: $j = $c[2]; ?>
-          <td colspan="<?= (int) $c[1] ?>" class="plan-bar <?= e($cls($j)) ?><?= $c[3] ? ' plan-cut-l' : '' ?><?= $c[4] ? ' plan-cut-r' : '' ?>">
-            <a href="<?= e(url('/job-cards/' . $j['job_card_id'] . '/plan')) ?>" title="<?= e($j['work_order_number'] . ' · ' . $j['fg_name'] . ' · ' . fmt_num($j['planned_qty'], 0) . ' m · ' . substr((string) $j['planned_start'], 0, 10) . ' to ' . substr((string) $j['planned_end'], 0, 10)) ?>">
+          <td colspan="<?= (int) $c[1] ?>" class="plan-bar <?= isset($j['proposal_id']) ? 'plan-proposed' : e($cls($j)) ?><?= $c[3] ? ' plan-cut-l' : '' ?><?= $c[4] ? ' plan-cut-r' : '' ?>">
+            <a href="<?= e(url(isset($j['proposal_id']) ? '/planning/orders/' . $j['proposal_id'] : '/job-cards/' . $j['job_card_id'] . '/plan')) ?>" title="<?= e($j['work_order_number'] . ' · ' . $j['fg_name'] . ' · ' . fmt_num($j['planned_qty'], 0) . ' m · ' . substr((string) $j['planned_start'], 0, 10) . ' to ' . substr((string) $j['planned_end'], 0, 10)) ?>">
               <?= e($j['work_order_number']) ?> <span class="plan-sub"><?= e($j['fg_code']) ?> · <?= e(fmt_num($j['planned_qty'], 0)) ?> m</span>
             </a>
           </td>
@@ -62,7 +91,7 @@ $cls = static fn (array $j): string => $j['status'] === 'COMPLETED' ? 'plan-done
   </tbody>
 </table>
 </div>
-<p class="muted">A job is planned on the machine of its job card. To plan a new job, add a job card on its work order first. Planning is guidance for the floor; it does not stop anyone starting a job.</p>
+<p class="muted">Plan an approved order above. Release creates a job card for each scheduled product. You can also plan existing job cards individually.</p>
 
 <?php if ($progress): ?>
 <h2>Quality and dispatch progress</h2>

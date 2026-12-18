@@ -23,7 +23,7 @@ final class ServerCheck
 
         $add('PHP version', version_compare(PHP_VERSION, '8.0.0', '>=') ? self::OK : self::FAIL, PHP_VERSION . ' (8.0 or newer needed)');
 
-        foreach (['pdo_mysql', 'mbstring', 'json'] as $ext) {
+        foreach (['pdo_mysql', 'mbstring', 'json', 'openssl', 'fileinfo'] as $ext) {
             $add("Extension $ext", extension_loaded($ext) ? self::OK : self::FAIL, extension_loaded($ext) ? 'loaded' : 'missing');
         }
 
@@ -82,8 +82,10 @@ final class ServerCheck
         }
 
         try {
-            $n = (int) $pdo->query("SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema = DATABASE() AND routine_name LIKE 'sp\\_%'")->fetchColumn();
-            $add('Stored procedures', $n > 50 ? self::OK : self::FAIL, "$n visible to this user (run database/mysql/*.sql if 0)");
+            $names = $pdo->query("SELECT LOWER(routine_name) FROM information_schema.routines WHERE routine_schema = DATABASE() AND routine_type = 'PROCEDURE'")->fetchAll(\PDO::FETCH_COLUMN);
+            $missing = array_diff(['sp_order_step', 'sp_release_order', 'sp_qc_daily_open', 'sp_packing_get', 'sp_packing_finish'], $names);
+            $add('Stored procedures', count($names) > 50 && !$missing ? self::OK : self::FAIL,
+                count($names) . ' visible' . ($missing ? '. Missing ' . implode(', ', $missing) : ''));
         } catch (Throwable $e) {
             $add('Stored procedures', self::FAIL, $e->getMessage());
         }

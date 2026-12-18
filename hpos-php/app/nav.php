@@ -16,46 +16,59 @@ return [
         ['label' => 'Dashboard', 'path' => '/', 'perm' => null, 'match' => [], 'icon' => 'layout-grid'],
         ['label' => 'Notifications', 'path' => '/notifications', 'perm' => null, 'icon' => 'bell'],
     ]],
-    ['group' => 'Sales', 'items' => [
-        ['label' => 'Orders', 'path' => '/orders', 'perm' => ['SalesOrders', 'read'], 'icon' => 'shopping-cart'],
-        ['label' => 'Deadlines', 'path' => '/deadlines', 'perm' => ['SalesOrders', 'read'], 'icon' => 'clock'],
-        ['label' => 'Reorder watch', 'path' => '/reorders', 'perm' => ['Customers', 'read'], 'icon' => 'repeat'],
-        ['label' => 'Customers', 'path' => '/customers', 'perm' => ['Customers', 'read'], 'icon' => 'users'],
+    ['stage' => 1, 'items' => [
+        ['label' => 'Enquiries', 'path' => '/enquiries', 'perm' => ['SalesOrders', 'read'], 'icon' => 'receipt'],
         ['label' => 'Customer leads', 'path' => '/customer-leads', 'perm' => ['Customers', 'read'], 'icon' => 'user-plus'],
+        ['label' => 'Customers', 'path' => '/customers', 'perm' => ['Customers', 'read'], 'icon' => 'users'],
+        ['label' => 'Reorder watch', 'path' => '/reorders', 'perm' => ['Customers', 'read'], 'icon' => 'repeat'],
     ]],
-    ['group' => 'Purchasing', 'items' => [
+    ['stage' => 2, 'items' => [
+        ['label' => 'Quotations', 'path' => '/quotations', 'perm' => ['SalesOrders', 'read'], 'icon' => 'receipt'],
+    ]],
+    ['stage' => 3, 'items' => [
+        ['label' => 'Upload customer PO', 'path' => '/customer-pos/new', 'perm' => ['SalesOrders', 'create'], 'icon' => 'plus'],
+        ['label' => 'Orders', 'path' => '/orders', 'perm' => ['SalesOrders', 'read'], 'icon' => 'shopping-cart'],
+    ]],
+    ['stage' => 4, 'items' => [
+        ['label' => 'Planning board',   'path' => '/planning',     'perm' => ['WorkOrders', 'read'], 'icon' => 'calendar'],
+        ['label' => 'Deadlines', 'path' => '/deadlines', 'perm' => ['SalesOrders', 'read'], 'icon' => 'clock'],
+    ]],
+    ['stage' => 5, 'items' => [
         ['label' => 'Buying advice',   'path' => '/buying-advice',   'perm' => ['PurchaseOrders', 'read'], 'icon' => 'lightbulb'],
-        ['label' => 'Purchase orders', 'path' => '/purchase-orders', 'perm' => ['PurchaseOrders', 'read'], 'icon' => 'shopping-bag'],
-        ['label' => 'Suppliers',       'path' => '/suppliers',       'perm' => ['Suppliers', 'read'], 'match' => ['/leads'], 'icon' => 'truck'],
-    ]],
-    ['group' => 'Receiving & stock', 'items' => [
+        ['label' => 'Supplier POs', 'path' => '/purchase-orders', 'perm' => ['PurchaseOrders', 'read'], 'icon' => 'shopping-bag'],
         ['label' => 'Receive materials', 'path' => '/stock/receive', 'perm' => null, 'visible' => can('Stock', 'create') || can('PurchaseOrders', 'read'), 'match' => ['/scan/receive', '/receipts'], 'icon' => 'scan-line'],
         ['label' => 'Stock overview',   'path' => '/stock',         'perm' => ['Stock', 'read'], 'exact' => true, 'icon' => 'package'],
-        ['label' => 'Batches',          'path' => '/stock/batches', 'perm' => ['Stock', 'read'], 'icon' => 'layers'],
         ['label' => 'Stock ledger',     'path' => '/stock/ledger',  'perm' => ['Stock', 'read'], 'icon' => 'book-open'],
+        ['label' => 'Suppliers',       'path' => '/suppliers',       'perm' => ['Suppliers', 'read'], 'match' => ['/leads'], 'icon' => 'truck'],
     ]],
-    ['group' => 'Production', 'items' => [
+    ['stage' => 6, 'items' => [
         ['label' => 'Work orders',      'path' => '/work-orders',  'perm' => ['WorkOrders', 'read'], 'icon' => 'workflow'],
-        ['label' => 'Planning board',   'path' => '/planning',     'perm' => ['WorkOrders', 'read'], 'icon' => 'calendar'],
+        ['label' => 'Shop floor',       'path' => '/shop-floor',   'perm' => ['Production', 'read'], 'match' => ['/job-cards'], 'icon' => 'cpu'],
         ['label' => 'Machine stock',    'path' => '/machine-stock', 'perm' => ['Stock', 'read'], 'icon' => 'cpu'],
-        ['label' => 'Shop floor',       'path' => '/shop-floor',   'perm' => ['Production', 'read'], 'icon' => 'cpu'],
+        ['label' => 'Production cartons','path' => '/production/cartons', 'perm' => ['Production','read'], 'icon' => 'package'],
         ['label' => 'Downtime',         'path' => '/downtime',     'perm' => ['Production', 'read'], 'icon' => 'alert-triangle'],
         ['label' => 'Hourly handovers',  'path' => '/handovers',    'perm' => ['Production', 'read'], 'icon' => 'arrow-right-left'],
     ]],
-    ['group' => 'Quality & dispatch', 'items' => [
+    ['stage' => 7, 'items' => [
         ['label' => 'QC machines',   'path' => '/quality/machines', 'perm' => ['QC', 'read'], 'icon' => 'cpu'],
         ['label' => 'QC sheets',     'path' => '/quality/sheets', 'perm' => ['QC', 'read'], 'match' => ['/quality/setup'], 'icon' => 'clipboard-list'],
         ['label' => 'Batch inspections', 'path' => '/quality',   'perm' => ['QC', 'read'], 'exclude' => ['/quality/sheets', '/quality/machines', '/quality/setup'], 'icon' => 'shield-check'],
-        ['label' => 'Dispatch',      'path' => '/dispatch',      'perm' => ['Dispatch', 'read'], 'match' => ['/scan/dispatch'], 'icon' => 'truck'],
     ]],
-    ['group' => 'Billing & payments', 'items' => [
+    ['stage' => 8, 'items' => [
+        ['label' => 'Pack cartons', 'path' => '/packing', 'perm' => ['Dispatch','read'], 'icon' => 'package', 'match'=>['/dispatch/new']],
+        ['label' => 'Batches',          'path' => '/stock/batches', 'perm' => ['Stock', 'read'], 'icon' => 'layers'],
+    ]],
+    ['stage' => 9, 'items' => [
+        ['label' => 'Dispatch',      'path' => '/dispatch',      'perm' => ['Dispatch', 'read'], 'exclude' => ['/dispatch/new'], 'match' => ['/scan/dispatch'], 'icon' => 'truck'],
+    ]],
+    ['stage' => 10, 'items' => [
         ['label' => 'Receivables',            'path' => '/receivables',       'perm' => ['Accounts', 'read'], 'icon' => 'activity'],
+        ['label' => 'Payments',               'path' => '/payments',          'perm' => ['Accounts', 'read'], 'icon' => 'wallet'],
+    ]],
+    ['group' => 'Books & reports', 'collapsed' => true, 'items' => [
         ['label' => 'Supplier bills',         'path' => '/purchase-invoices', 'perm' => ['Accounts', 'read'], 'icon' => 'receipt'],
         ['label' => 'Payables',               'path' => '/payables',          'perm' => ['Accounts', 'read'], 'icon' => 'activity'],
-        ['label' => 'Payments',               'path' => '/payments',          'perm' => ['Accounts', 'read'], 'icon' => 'wallet'],
         ['label' => 'Credit and debit notes', 'path' => '/credit-notes',      'perm' => ['Accounts', 'read'], 'icon' => 'file-minus'],
-    ]],
-    ['group' => 'Books & reports', 'items' => [
         ['label' => 'Books overview',     'path' => '/books',          'perm' => ['Accounts', 'read'], 'exact' => true, 'icon' => 'landmark'],
         ['label' => 'Reports',            'path' => '/books/reports',  'perm' => ['Accounts', 'read'], 'icon' => 'bar-chart'],
         ['label' => 'Day book',           'path' => '/books/vouchers', 'perm' => ['Accounts', 'read'], 'icon' => 'book-open'],

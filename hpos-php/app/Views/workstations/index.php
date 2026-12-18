@@ -6,7 +6,7 @@ $kind = ['RUNNING' => 'ok', 'IDLE' => 'neutral', 'MAINTENANCE' => 'warn']; ?>
 </div>
 <div class="card flush">
 <table class="table">
-  <thead><tr><th>Code</th><th>Name</th><th>Status</th><th>Dies on active jobs</th><th class="num">Hourly rate</th><th class="num">Stops (30 days)</th><th class="num">Downtime (min)</th></tr></thead>
+  <thead><tr><th>Code</th><th>Name</th><th>Status</th><th>Dies on active jobs</th><th class="num">Hourly rate</th><th class="num">Stops (30 days)</th><th class="num">Downtime (min)</th><th class="row-tools">Actions</th></tr></thead>
   <tbody>
   <?php foreach ($workstations as $w): ?>
     <tr>
@@ -17,9 +17,10 @@ $kind = ['RUNNING' => 'ok', 'IDLE' => 'neutral', 'MAINTENANCE' => 'warn']; ?>
       <td class="num"><?= e(fmt_num($w['hourly_rate'])) ?></td>
       <td class="num"><?= (int) $w['stops_30d'] ?></td>
       <td class="num"><?= (int) $w['downtime_mins_30d'] ?></td>
+      <td class="row-tools"><?= row_actions('/workstations/' . $w['id'], 'Workstations', $w['code']) ?></td>
     </tr>
   <?php endforeach; ?>
-  <?php if (!$workstations): ?><tr><td colspan="7" class="muted">No workstations yet.</td></tr><?php endif; ?>
+  <?php if (!$workstations): ?><tr><td colspan="8" class="muted">No workstations yet.</td></tr><?php endif; ?>
   </tbody>
 </table>
 </div>

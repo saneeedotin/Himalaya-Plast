@@ -26,7 +26,7 @@ $canUpdate = can('Accounts', 'update'); ?>
       <td class="num"><?= e(drcr($a['balance'])) ?></td>
       <td class="actions">
         <?php if ($canUpdate): ?>
-          <a href="<?= e(url('/books/accounts/' . $a['id'] . '/edit')) ?>">Edit</a>
+          <a class="btn row-edit" href="<?= e(url('/books/accounts/' . $a['id'] . '/edit')) ?>">Edit</a>
           <?php if ((int) $a['is_system'] === 0): ?><?= action_form('/books/accounts/' . $a['id'] . '/toggle', (int) $a['is_active'] === 1 ? 'Switch off' : 'Switch on', null, 'btn btn-quiet') ?><?php endif; ?>
         <?php endif; ?>
       </td>

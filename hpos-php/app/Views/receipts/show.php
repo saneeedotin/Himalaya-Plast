@@ -16,6 +16,9 @@
   </dl>
   <?php if ($grn['notes']): ?><p class="notes"><?= nl2br(e($grn['notes'])) ?></p><?php endif; ?>
 </section>
+<?php foreach ($allocations as $a): if ((float)$a['rejected'] <= 0) continue; ?>
+  <p class="alert alert-error"><?= e($a['code'].' · '.trim_zeros($a['rejected']).' '.$a['uom']) ?> rejected and excluded from stock.</p>
+<?php endforeach; ?>
 <?php if ($photos): ?>
 <section class="card">
   <h2>Receipt photos</h2>

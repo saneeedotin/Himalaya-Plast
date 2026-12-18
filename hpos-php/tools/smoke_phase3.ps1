@@ -13,7 +13,7 @@ Start-Dev
 try {
   $tag = -join ((65..90) | Get-Random -Count 5 | ForEach-Object { [char]$_ })
   $t = $tag.ToLower()
-  $c = Get-Content "$root\config\dev-admin.txt"
+  $c = $creds
   $a = Sign-In $c[0] $c[1]; $s = $a.Session
   Ok 'admin login' ($a.Response.StatusCode -eq 303)
   foreach ($p in '/shop-floor', '/work-orders', '/work-orders/new', '/downtime', '/downtime?days=7', '/handovers', '/handovers/new', '/scan/receive') {
@@ -60,6 +60,7 @@ try {
   $future = (Get-Date).AddDays(10).ToString('yyyy-MM-dd')
   $r = Post $s '/orders/new' '/orders' @(@('customer_id', $cust), @('delivery_date', $future), @('approval_method', 'EMAIL'), @('notes', ''), @('item_id[]', $ids.fg), @('qty[]', '500'), @('rate[]', '40'))
   $A = Id $r.Location
+  Submit-PlannedOrder $s $A
   $r = Post $s "/orders/$A" "/orders/$A/confirm" @(, @('approval_method', 'EMAIL'))
   Ok 'order confirmed against scanned stock' ($r.StatusCode -eq 303)
   $orderNo = [regex]::Match((Get-Page $s "/orders/$A").Content, 'SO-\d{4}-\d{5}').Value

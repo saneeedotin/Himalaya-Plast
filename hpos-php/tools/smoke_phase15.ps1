@@ -12,12 +12,12 @@ function Flash-Of($html) { ([regex]::Matches($html, 'class="alert[^"]*"[^>]*>([^
 Start-Dev
 try {
   $tag = -join ((65..90) | Get-Random -Count 5 | ForEach-Object { [char]$_ }); $t = $tag.ToLower()
-  $c = Get-Content "$root\config\dev-admin.txt"
+  $c = $creds
   $a = Sign-In $c[0] $c[1]; $s = $a.Session
   Ok 'admin login' ($a.Response.StatusCode -eq 303)
   foreach ($p in '/machine-stock', '/stock') { $r = Get-Page $s $p; Ok "GET $p" ($r.StatusCode -eq 200 -and $r.Content -notmatch 'Something went wrong') "$($r.StatusCode)" }
   $r = Get-Page $s '/machine-stock'
-  Ok 'menu: Machine stock is in the Stock group' ($r.Content -match '>Machine stock<')
+  Ok 'menu: Machine stock and job issue controls are available' ($r.Content -match '>Machine stock<' -and $r.Content -match 'Issue against a released job')
   Ok 'machine stock: levels with hours left, the issue and return forms, the store table and the latest movements' ($r.Content -match 'At the machines' -and $r.Content -match 'Hours left' -and $r.Content -match 'Issue to a machine' -and $r.Content -match 'Return to the store' -and $r.Content -match 'In the store' -and $r.Content -match 'Latest movements')
   Ok 'machine stock: the default lot is 50 sacks' ($r.Content -match 'name="bags" type="number"[^>]*value="50"' -or $r.Content -match 'value="50"')
   Ok 'machine stock: a machine that used material and ran out is flagged' ($r.Content -match 'Ran out' -or $r.Content -match 'Running low' -or $r.Content -match 'pill pill-ok">Used<')

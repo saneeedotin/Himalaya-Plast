@@ -11,7 +11,7 @@ function Po-Pairs($supplier, $lines) {
   , $p
 }
 
-function Receive-WithPhoto($session, $po, [switch]$Invalid) {
+function Receive-WithPhoto($session, $po, [switch]$Invalid, [string]$Accepted = '', [string]$Rejected = '0') {
   $form = Get-Page $session "/stock/receive?po=$po"
   $token = [regex]::Match($form.Content, 'name="_csrf" value="([a-f0-9]+)"').Groups[1].Value
   $photo = [Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN50AAAAASUVORK5CYII=')
@@ -19,6 +19,14 @@ function Receive-WithPhoto($session, $po, [switch]$Invalid) {
   $body = [Net.Http.MultipartFormDataContent]::new()
   $body.Add([Net.Http.StringContent]::new($token), '_csrf')
   $body.Add([Net.Http.StringContent]::new($po), 'purchase_order_id')
+  if ($Accepted) {
+    $line = [regex]::Match($form.Content, 'name="accepted\[([0-9a-f-]{36})\]"').Groups[1].Value
+    $previous = [regex]::Match($form.Content, 'name="previous" value="(\d+)"').Groups[1].Value
+    if (!$line -or !$previous.Length) { throw 'Missing receipt balance fields' }
+    $body.Add([Net.Http.StringContent]::new($previous), 'previous')
+    $body.Add([Net.Http.StringContent]::new($Accepted), "accepted[$line]")
+    $body.Add([Net.Http.StringContent]::new($Rejected), "rejected[$line]")
+  }
   $body.Add([Net.Http.ByteArrayContent]::new($photo), 'photos[]', 'receipt.png')
   try {
     Wrap ($session.PostAsync("$base/receipts", $body).GetAwaiter().GetResult())
@@ -30,7 +38,7 @@ function Receive-WithPhoto($session, $po, [switch]$Invalid) {
 Start-Dev
 try {
   $tag = -join ((65..90) | Get-Random -Count 5 | ForEach-Object { [char]$_ }); $t = $tag.ToLower()
-  $c = Get-Content "$root\config\dev-admin.txt"
+  $c = $creds
   $a = Sign-In $c[0] $c[1]; $s = $a.Session
   Ok 'admin login' ($a.Response.StatusCode -eq 303)
   foreach ($p in '/purchase-orders', '/purchase-orders/new', '/receipts', '/quality', '/quality/new', '/dispatch', '/dispatch/new', '/scan/dispatch') {
@@ -77,7 +85,10 @@ try {
   Ok 'missing photos leave stock at zero' ((Flash-Of (Get-Page $s '/stock/receive').Content) -match 'receipt photos' -and (Stock $ids.rm) -match '^0')
   $r = Receive-WithPhoto $s $po1 -Invalid
   Ok 'invalid photo leaves the purchase order and stock untouched' ($r.StatusCode -eq 303 -and (Get-Page $s "/purchase-orders/$po1").Content -match 'Submitted' -and (Stock $ids.rm) -match '^0')
-  $r = Receive-WithPhoto $s $po1
+  $r = Receive-WithPhoto $s $po1 -Accepted '20' -Rejected '2'
+  Ok 'GRN: rejected quantity shown and excluded from stock' ($r.Location -match '/receipts/[0-9a-f-]{36}' -and (Get-Page $s $r.Location).Content -match 'rejected and excluded' -and (Stock $ids.rm) -match '^20')
+  Ok 'GRN: replacement and undelivered balance remain open' ((Get-Page $s "/stock/receive?po=$po1").Content -match '20 Kg remaining')
+  $r = Receive-WithPhoto $s $po1 -Accepted '20'
   Ok 'GRN: posted from the order with a photo' ($r.StatusCode -eq 303 -and $r.Location -match '/receipts/[0-9a-f-]{36}'); $grn = Id $r.Location
   $r = Get-Page $s "/receipts/$grn"
   Ok 'GRN: submitted with a batch number' ($r.Content -match 'Submitted' -and $r.Content -match 'BATCH-GRN-\d{4}-\d{5}-01')
@@ -105,6 +116,7 @@ try {
   $future = (Get-Date).AddDays(10).ToString('yyyy-MM-dd')
   $r = Post $s '/orders/new' '/orders' @(@('customer_id', $cust), @('delivery_date', $future), @('approval_method', 'EMAIL'), @('notes', ''), @('item_id[]', $ids.fg), @('qty[]', '100'), @('rate[]', '40'))
   $A = Id $r.Location
+  Submit-PlannedOrder $s $A
   Post $s "/orders/$A" "/orders/$A/confirm" @(, @('approval_method', 'EMAIL')) | Out-Null
   $orderNo = [regex]::Match((Get-Page $s "/orders/$A").Content, 'SO-\d{4}-\d{5}').Value
   $woId = ([regex]::Matches((Get-Page $s '/work-orders').Content, "(?s)/work-orders/([0-9a-f-]{36})`"[^<]*</a></td>(?:(?!</tr>).)*$orderNo"))[0].Groups[1].Value
@@ -126,8 +138,9 @@ try {
   $r = Get-Page $s "/orders/$A"
   Ok 'order detail links to the inspection for the batch' ($r.Content -match "/quality/new\?batch=$fgBatch")
   $r = Get-Page $s "/quality/new?batch=$fgBatch"
-  Ok 'inspection form: batch preselected, measurements pre-filled from the QC template' ($r.Content -match "value=`"$fgBatch`" selected" -and $r.Content -match 'value="Pin size"' -and $r.Content -match 'value="Width"' -and $r.Content -match "Pre-filled from the item")
-  $q = @(@('batch_number', $fgBatch), @('status', 'PASS'), @('sample_size', '5'), @('rework_notes', ''), @('param[]', 'Pin size'), @('value[]', '4.02'), @('param[]', 'Width'), @('value[]', '12.04'), @('param[]', 'Fit test'), @('value[]', 'PASS - snug'))
+  $rev = [regex]::Match($r.Content,'name="revision" value="([^"]+)"').Groups[1].Value
+  Ok 'inspection form: batch and typed readings' ($rev -and $r.Content -match $fgBatch -and $r.Content -match 'reading\[PIN\]' -and $r.Content -match 'reading\[WIDTH\]')
+  $q = @(@('batch_number',$fgBatch),@('job',$jc),@('revision',$rev),@('result','PASS'),@('sample_size','5'),@('reading[PIN]','4.02'),@('reading[WIDTH]','12.04'),@('reading[LEG]','5.6'),@('reading[WEIGHT]','26.3'),@('reading[FITTING]','OK'))
   $r = Post $s '/quality/new' '/quality' @(@('batch_number', ''), @('status', 'PASS'), @('sample_size', '5'))
   Ok 'inspection: no batch is refused' ($r.StatusCode -eq 422 -and $r.Content -match 'Choose the batch')
   $r = Post $s '/quality/new' '/quality' @(@('batch_number', $fgBatch), @('status', 'BOGUS'), @('sample_size', '5'))
@@ -136,18 +149,22 @@ try {
   Ok 'inspection: sample size 0 is refused' ($r.StatusCode -eq 422 -and $r.Content -match 'sample size')
   $r = Post $s '/quality/new' '/quality' @(@('batch_number', $fgBatch), @('status', 'REJECT'), @('sample_size', '5'), @('rework_notes', ''))
   Ok 'inspection: reject needs notes' ($r.StatusCode -eq 422 -and $r.Content -match 'notes')
-  $r = Post $s '/quality/new' '/quality' $q
-  Ok 'inspection: pass saved' ($r.StatusCode -eq 303 -and $r.Location -match '/quality$')
+  $r = Post $s '/quality/new' '/quality/decision' $q
+  Ok 'inspection: pass saved' ($r.StatusCode -eq 303 -and $r.Location -match '/quality/[0-9a-f-]{36}')
+  $qcId=Id $r.Location
   $r = Get-Page $s '/quality?status=PASS'
   Ok 'inspection list: shows the report for the batch' ($r.Content -match $fgBatch -and $r.Content -match 'QC-\d{4}-\d{5}')
-  $qcId = ([regex]::Matches($r.Content, "(?s)/quality/([0-9a-f-]{36})`"[^<]*</a></td>\s*<td>$fgBatch"))[0].Groups[1].Value
+
   $r = Get-Page $s "/quality/$qcId"
-  Ok 'inspection detail: readings are listed' ($r.Content -match 'Pin size' -and $r.Content -match '4.02' -and $r.Content -match 'PASS - snug')
+  Ok 'inspection detail: readings are listed' ($r.Content -match 'Pin size' -and $r.Content -match '4.02' -and $r.Content -match 'OK')
   # scrap a whole batch of the other raw material
   $rsBatch = [regex]::Match((Get-Page $s '/quality/new').Content, "value=`"(BATCH-RM-[A-Z0-9-]+)`">[^<]*Item RS$tag").Groups[1].Value
   Ok 'inspection form lists the received batch' ($rsBatch -ne '')
-  $r = Post $s '/quality/new' '/quality' @(@('batch_number', $rsBatch), @('status', 'SCRAP'), @('sample_size', '5'), @('rework_notes', 'contaminated'))
+  $r = Post $s '/quality/new' '/quality' @(@('batch_number', $rsBatch), @('status', 'SCRAP'), @('sample_size', '5'), @('rework_notes', 'contaminated'),@('param[]','pinSize'),@('value[]','4.02'),@('param[]','wallThickness'),@('value[]','1.5'))
   Ok 'SCRAP: saved' ($r.StatusCode -eq 303)
+  $legacyId=[regex]::Match((Get-Page $s '/quality?status=SCRAP').Content, ('/quality/([0-9a-f-]{36})"[^<]*</a></td>\s*<td>'+$rsBatch)).Groups[1].Value
+  $legacy=(Get-Page $s "/quality/$legacyId").Content
+  Ok 'legacy measurements display readings without raw report data' ($legacy -match '<td>Pin size</td><td>4.02</td>' -and $legacy -match '<td>Wall thickness</td><td>1.5</td>' -and $legacy -notmatch '<td>report</td>')
   Ok 'SCRAP: the whole batch left stock' ((Stock $ids.rs) -match '^0')
   $r = Post $s '/quality/new' '/quality' @(@('batch_number', $rsBatch), @('status', 'SCRAP'), @('sample_size', '5'), @('rework_notes', 'again'))
   Ok 'SCRAP: scrapping the same batch twice is refused, form kept' ($r.StatusCode -eq 422 -and $r.Content -match 'already been scrapped' -and $r.Content -match 'again')
@@ -155,26 +172,39 @@ try {
 
   # packing
   $r = Get-Page $s "/dispatch/new?order=$A"
-  Ok 'pack form: order preselected, finished batch offered' ($r.Content -match "value=`"$A`" selected" -and $r.Content -match $fgBatch)
-  $batchId = [regex]::Match($r.Content, "value=`"([0-9a-f-]{36})`">$fgBatch").Groups[1].Value
+  Ok 'manufactured order links to verified packing' ($r.Content -match "/packing/$A")
+  $batchId = '00000000-0000-0000-0000-000000000000'
   $r = Post $s '/dispatch/new' '/dispatch' @(@('order_id', $A), @('batch_id[]', ''), @('carton_count[]', '3'), @('qty_per_carton[]', '30'))
   Ok 'pack: a line without a batch is refused' ($r.StatusCode -eq 422 -and $r.Content -match 'needs a batch')
   $r = Post $s '/dispatch/new' '/dispatch' @(@('order_id', $A), @('batch_id[]', $batchId), @('carton_count[]', '3000'), @('qty_per_carton[]', '30'))
   Ok 'pack: 3000 cartons is refused' ($r.StatusCode -eq 422)
-  $r = Post $s '/dispatch/new' '/dispatch' @(@('order_id', $A), @('batch_id[]', $batchId), @('carton_count[]', '3'), @('qty_per_carton[]', '30'))
-  Ok 'pack: 3 cartons of 30 m' ($r.StatusCode -eq 303 -and $r.Location -match '/dispatch/[0-9a-f-]{36}'); $dn = Id $r.Location
+  $packPage="/packing/$A"
+  Ok 'packing queue includes this order' ((Get-Page $s '/packing').Content -match $packPage)
+  for ($i=0; $i -lt 4; $i++) {
+    $length = @('30','30','30','10')[$i]
+    $r = Post $s "/job-cards/$jc/run" "/job-cards/$jc/cartons" @(@('revision',"$i"),@('printed',"Box-$i"),@('metres',$length),@('weight','1.275'))
+    Ok "production carton $i" ($r.StatusCode -eq 303)
+    $r = Post $s $packPage "$packPage/check" @(@('serial',"Box-$i"),@('metres',$length),@('weight','1.275'),@('action','PACK'))
+    Ok "packing check $i" ($r.StatusCode -eq 303)
+  }
+  $r=Get-Page $s $packPage
+  Ok 'packing register has serial, balance and weight' ($r.Content -match 'Box-3' -and $r.Content -match '5.1 kg' -and $r.Content -match '0 m to pack')
+  $r = Post $s $packPage "$packPage/finish" @(,@('count','3'))
+  Ok 'packing rejects wrong physical count' ($r.StatusCode -eq 422 -and $r.Content -match 'Physical carton count')
+  $r = Post $s $packPage "$packPage/finish" @(,@('count','4'))
+  Ok 'verified packing creates one note' ($r.StatusCode -eq 303 -and $r.Location -match '/dispatch/[0-9a-f-]{36}'); $dn = Id $r.Location
   $plan = Get-Page $s '/planning'
   Ok 'planning shows the batch inspection and order dispatch progress' ($plan.StatusCode -eq 200 -and $plan.Content -match "/quality/$qcId" -and $plan.Content -match "/dispatch\?order=$A" -and $plan.Content -match '0 of 1 delivery notes sent')
   Ok 'the planning dispatch link filters notes by order' ((Get-Page $s "/dispatch?order=$A").Content -match "/dispatch/$dn")
   $r = Get-Page $s "/dispatch/$dn"
   $codes = [regex]::Matches($r.Content, '<td>(CTN-\d{4}-\d{5})</td>') | ForEach-Object { $_.Groups[1].Value }
-  Ok 'delivery note: three serial-numbered cartons, none scanned' ($codes.Count -eq 3 -and $r.Content -match '0 / 3' -and $r.Content -match 'Draft')
+  Ok 'delivery note: four serial-numbered cartons, none scanned' ($codes.Count -eq 4 -and $r.Content -match '0 / 4' -and $r.Content -match 'Draft')
   Post $s "/dispatch/$dn" "/dispatch/$dn/cartons" @(@('quantity', '10'), @('carton_code', '')) | Out-Null
   $r = Get-Page $s "/dispatch/$dn"
   $codes = [regex]::Matches($r.Content, '<td>(CTN-\d{4}-\d{5})</td>') | ForEach-Object { $_.Groups[1].Value }
-  Ok 'delivery note: one more carton added' ($codes.Count -eq 4 -and $r.Content -match '100 m')
+  Ok 'delivery note refuses unverified additions' ($codes.Count -eq 4 -and $r.Content -match '100 m')
   $r = Post $s "/dispatch/new?order=$A" '/dispatch' @(@('order_id', $A), @('batch_id[]', $batchId), @('carton_count[]', '1'), @('qty_per_carton[]', '1'))
-  Ok 'pack: stock already packed on another note cannot be allocated again' ($r.StatusCode -eq 422 -and $r.Content -match 'Not enough finished-goods stock')
+  Ok 'pack: bulk packing is blocked for manufactured orders' ($r.StatusCode -eq 422 -and $r.Content -match 'verified packing')
   Post $s "/dispatch/$dn" "/dispatch/$dn/cartons" @(@('quantity', '10'), @('carton_code', 'bad*code')) | Out-Null
   Ok 'carton code with a character Code 39 cannot hold is refused' ((Flash-Of (Get-Page $s "/dispatch/$dn").Content) -match 'letters, digits')
   Post $s "/dispatch/$dn" "/dispatch/$dn/cartons" @(@('quantity', '0'), @('carton_code', '')) | Out-Null
@@ -185,6 +215,7 @@ try {
 
   $r = Get-Page $s "/dispatch/$dn/labels"
   Ok 'labels: one Code 39 barcode per carton, with the code printed' ([regex]::Matches($r.Content, '<svg class="barcode"').Count -eq 4 -and $r.Content -match $codes[0] -and $r.Content -match 'data-print')
+  Ok 'barcode label traces the production serial and weight' ($r.Content -match 'Box-3' -and $r.Content -match '1.275 kg')
   Ok 'labels: barcode starts and ends with the * guard (10 bars + gaps per char)' ($r.Content -match '<rect x="20" y="0" width="2"')
   $r = Get-Page $s "/dispatch/$dn/print"
   Ok 'delivery note print: totals and signature lines' ($r.Content -match 'Delivery note' -and $r.Content -match '>100<' -and $r.Content -match 'Received by')
@@ -234,7 +265,7 @@ try {
 
   $qcu = (Sign-In "qc.$t@test.local" 'Role-Test-Pass-1').Session
   Ok 'QC: can read and create inspections' ((Get-Page $qcu '/quality').StatusCode -eq 200 -and (Get-Page $qcu '/quality/new').StatusCode -eq 200)
-  Ok 'QC: batch list works for the form (Stock read)' ((Get-Page $qcu '/quality/new').Content -match $fgBatch)
+  Ok 'QC: dispatched batch is in reports and no longer offered for inspection' ((Get-Page $qcu '/quality/new').Content -notmatch $fgBatch -and (Get-Page $qcu "/quality/$qcId").Content -match $fgBatch)
   Ok 'QC: no dispatch' ((Get-Page $qcu '/dispatch').StatusCode -eq 403)
 
   $disp = (Sign-In "disp.$t@test.local" 'Role-Test-Pass-1').Session

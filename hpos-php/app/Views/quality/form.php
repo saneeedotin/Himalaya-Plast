@@ -9,7 +9,19 @@ $line = static function (array $r): string {
         . '</div>';
 }; ?>
 <h1>New inspection</h1>
+<?php if ($queue): ?>
 <section class="card">
+  <h2>Production batch</h2>
+  <form method="get" action="<?= e(url('/quality/new')) ?>" class="run-form">
+    <label>Batch and product<select name="batch" required><option value="">Choose a batch…</option>
+      <?php foreach ($queue as $b): ?><option value="<?= e($b['batch_number']) ?>"><?= e($b['batch_number'].' · '.$b['name'].' · '.$b['order_number']) ?></option><?php endforeach; ?>
+    </select></label>
+    <button class="btn btn-primary">Inspect batch</button>
+  </form>
+</section>
+<?php endif; ?>
+<section class="card">
+  <h2>Material inspection</h2>
   <?php if (!empty($error)): ?><div class="alert alert-error" role="alert"><?= e($error) ?></div><?php endif; ?>
   <form method="post" action="<?= e(url('/quality')) ?>">
     <?= App\Core\Csrf::field() ?>

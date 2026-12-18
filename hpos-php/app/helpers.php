@@ -32,7 +32,9 @@ function url(string $path = '/'): string
 
 function asset(string $path): string
 {
-    return url('assets/' . ltrim($path, '/'));
+    $relative = 'assets/' . ltrim($path, '/');
+    $modified = filemtime(HPOS_ROOT . '/public/' . $relative);
+    return url($relative) . '?v=' . $modified;
 }
 
 function redirect(string $path): never
@@ -90,7 +92,7 @@ function textarea_field(string $name, string $label, mixed $value = '', array $o
 {
     $id = 'f_' . $name;
     return '<label for="' . e($id) . '">' . e($label) . '</label>'
-        . '<textarea id="' . e($id) . '" name="' . e($name) . '" rows="' . (int) ($o['rows'] ?? 3) . '"' . (isset($o['maxlength']) ? ' maxlength="' . (int) $o['maxlength'] . '"' : '') . '>' . e($value) . '</textarea>'
+        . '<textarea id="' . e($id) . '" name="' . e($name) . '" rows="' . (int) ($o['rows'] ?? 3) . '"' . (isset($o['maxlength']) ? ' maxlength="' . (int) $o['maxlength'] . '"' : '') . (!empty($o['required']) ? ' required' : '') . '>' . e($value) . '</textarea>'
         . (isset($o['hint']) ? '<p class="hint">' . e($o['hint']) . '</p>' : '');
 }
 
@@ -135,6 +137,23 @@ function action_form(string $path, string $label, ?string $confirm = null, strin
     return '<form method="post" action="' . e(url($path)) . '" class="inline"' . ($confirm !== null ? ' data-confirm="' . e($confirm) . '"' : '') . '>'
         . App\Core\Csrf::field()
         . '<button class="' . e($class) . '" type="submit">' . e($label) . '</button></form>';
+}
+
+/** List actions follow the record's lifecycle as well as the signed-in user's permissions. */
+function row_actions(string $path, string $resource, string $name, bool $editable = true, bool $deletable = true,
+    string $editSuffix = '/edit', string $extra = '', bool $view = true): string
+{
+    $html = '<div class="row-actions" role="group" aria-label="Actions for ' . e($name) . '">';
+    if ($view) {
+        $html .= '<a class="btn" href="' . e(url($path)) . '">View</a>';
+    }
+    if ($editable && can($resource, 'update')) {
+        $html .= '<a class="btn row-edit" href="' . e(url($path . $editSuffix)) . '">Edit</a>';
+    }
+    if ($deletable && can($resource, 'delete')) {
+        $html .= action_form($path . '/delete', 'Delete', "Delete $name? This cannot be undone.", 'btn row-delete');
+    }
+    return $html . $extra . '</div>';
 }
 
 /** DATETIME from the DB to the value a datetime-local input wants. */
@@ -391,9 +410,26 @@ function unread_notifications(): int
 }
 
 /** Pill for a document status (orders, work orders, invoices...). Unknown statuses stay neutral. */
+function qc_badge(string $status): string
+{
+    return match ($status) {
+        'WAITING' => pill('Awaiting inspection','info'),
+        'OPEN' => pill('Rework queued','warn'),
+        'RUNNING' => pill('In rework','warn'),
+        'RECHECK' => pill('Reinspect','warn'),
+        'HOLD','PENDING' => pill('On hold','warn'),
+        'REWORK' => pill('Rework','warn'),
+        'PASS' => pill('Approved','ok'),
+        'REJECT' => pill('Rejected','fail'),
+        'SCRAP' => pill('Scrapped','fail'),
+        default => status_pill($status),
+    };
+}
+
 function status_pill(?string $status): string
 {
     static $kind = [
+        'EXPIRED' => 'fail', 'ORDERED' => 'ok', 'SENT' => 'ok',
         'DRAFT' => 'warn', 'PROFORMA_SENT' => 'warn', 'PENDING' => 'warn', 'UNPAID' => 'warn', 'PARTIAL' => 'warn',
         'CONFIRMED' => 'ok', 'APPROVED' => 'ok', 'IN_PRODUCTION' => 'ok', 'IN_PROGRESS' => 'ok', 'ACTIVE' => 'ok',
         'READY_TO_DISPATCH' => 'ok', 'DISPATCH_PREP' => 'ok', 'DISPATCHED' => 'ok', 'COMPLETED' => 'ok', 'PAID' => 'ok',

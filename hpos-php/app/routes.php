@@ -21,11 +21,13 @@ use App\Controllers\JobChecklistController;
 use App\Controllers\LeadController;
 use App\Controllers\MachineStockController;
 use App\Controllers\DispatchController;
+use App\Controllers\PackingController;
 use App\Controllers\ExportController;
 use App\Controllers\InvoiceController;
 use App\Controllers\LedgerController;
 use App\Controllers\NotificationController;
 use App\Controllers\OrderController;
+use App\Controllers\SalesController;
 use App\Controllers\PaymentController;
 use App\Controllers\PlanningController;
 use App\Controllers\PurchaseInvoiceController;
@@ -82,7 +84,27 @@ $crud = static function (string $path, object $c, string $perm, array $extra = [
     }
 };
 
+$sales = new SalesController();
+$r->get('/enquiries', [$sales, 'enquiries'], ['perm'=>['SalesOrders','read']]);
+$r->get('/enquiries/new', [$sales, 'create'], ['perm'=>['SalesOrders','create']]);
+$r->post('/enquiries', [$sales, 'store'], ['perm'=>['SalesOrders','create']]);
+$r->get('/enquiries/{id}', [$sales, 'show'], ['perm'=>['SalesOrders','read']]);
+$r->get('/enquiries/{id}/edit', [$sales,'edit'], ['perm'=>['SalesOrders','update']]);
+$r->post('/enquiries/{id}', [$sales,'update'], ['perm'=>['SalesOrders','update']]);
+$r->post('/enquiries/{id}/delete', [$sales,'destroy'], ['perm'=>['SalesOrders','delete']]);
+$r->post('/quotations/{id}/discard/{number}', [$sales,'discard'], ['perm'=>['SalesOrders','delete']]);
+$r->get('/quotations', [$sales, 'quotations'], ['perm'=>['SalesOrders','read']]);
+$r->get('/quotations/{id}/new', [$sales, 'prepare'], ['perm'=>['SalesOrders','create']]);
+$r->post('/quotations/{id}', [$sales, 'save'], ['perm'=>['SalesOrders','create']]);
+$r->get('/quotations/{id}', [$sales, 'quote'], ['perm'=>['SalesOrders','read']]);
+$r->post('/quotations/{id}/sent', [$sales, 'sent'], ['perm'=>['SalesOrders','update']]);
+$r->post('/quotations/{id}/order', [$sales, 'order'], ['perm'=>['SalesOrders','update']]);
+
 $crud('/orders', $orders = new OrderController(), 'SalesOrders');
+$r->get('/customer-pos/new', [$orders, 'upload'], ['perm' => ['SalesOrders', 'create']]);
+$r->post('/customer-pos', [$orders, 'readPo'], ['perm' => ['SalesOrders', 'create']]);
+$r->get('/customer-pos/{id}/original', [$orders, 'original'], ['perm' => ['SalesOrders', 'read']]);
+$r->post('/orders/{id}/step', [$orders, 'step'], ['perm' => ['SalesOrders', 'read']]);
 $r->post('/orders/{id}/confirm', [$orders, 'confirm'], ['perm' => ['SalesOrders', 'update']]);
 $r->post('/orders/{id}/status', [$orders, 'setStatus'], ['perm' => ['SalesOrders', 'update']]);
 $r->post('/orders/{id}/shortage-po', [$orders, 'shortagePo'], ['perm' => ['PurchaseOrders', 'create']]);
@@ -111,12 +133,15 @@ $cleads = new CustomerLeadController();
 $r->get('/customer-leads', [$cleads, 'index'], ['perm' => ['Customers', 'read']]);
 $r->get('/customer-leads/new', [$cleads, 'create'], ['perm' => ['Customers', 'create']]);
 $r->post('/customer-leads', [$cleads, 'store'], ['perm' => ['Customers', 'create']]);
+$r->post('/customer-leads/{id}/delete', [$cleads, 'destroy'], ['perm'=>['Customers','delete']]);
 $r->get('/customer-leads/{id}/edit', [$cleads, 'edit'], ['perm' => ['Customers', 'update']]);
 $r->post('/customer-leads/{id}', [$cleads, 'update'], ['perm' => ['Customers', 'update']]);
 $r->post('/customer-leads/{id}/convert', [$cleads, 'convert'], ['perm' => ['Customers', 'create']]);
 
 $planning = new PlanningController();
 $r->get('/planning', [$planning, 'board'], ['perm' => ['WorkOrders', 'read']]);
+$r->get('/planning/orders/{id}', [$planning,'schedule'], ['perm'=>['WorkOrders','read']]);
+$r->post('/planning/orders/{id}', [$planning,'scheduleSave'], ['perm'=>['WorkOrders','create']]);
 $r->get('/job-cards/{id}/plan', [$planning, 'edit'], ['perm' => ['WorkOrders', 'read']]);
 $r->post('/job-cards/{id}/plan', [$planning, 'save'], ['perm' => ['WorkOrders', 'update']]);
 $r->post('/job-cards/{id}/plan/clear', [$planning, 'clear'], ['perm' => ['WorkOrders', 'update']]);
@@ -126,6 +151,13 @@ $r->post('/job-cards/{id}/checklist', [$checklist, 'set'], ['perm' => ['Producti
 $r->post('/job-cards/{id}/delete', [$wo, 'jobCardDelete'], ['perm' => ['WorkOrders', 'delete']]);
 
 $floor = new ShopFloorController();
+$r->post('/shop-floor/rework/{id}', [$floor, 'rework'], ['perm' => ['Production', 'create']]);
+$r->get('/production/cartons', [$floor, 'cartons'], ['perm' => ['Production', 'read']]);
+$r->get('/job-cards/{id}/run', [$floor, 'run'], ['perm' => ['Production', 'read']]);
+$r->get('/machine-stock/jobs/{id}', [$floor, 'storeRun'], ['perm' => ['Stock', 'read']]);
+$r->post('/machine-stock/jobs/{id}', [$floor, 'transfer'], ['perm' => ['Stock', 'create']]);
+$r->post('/job-cards/{id}/output', [$floor, 'output'], ['perm' => ['Production', 'create']]);
+$r->post('/job-cards/{id}/cartons', [$floor, 'carton'], ['perm' => ['Production', 'create']]);
 $r->get('/shop-floor', [$floor, 'board'], ['perm' => ['Production', 'read']]);
 $r->post('/production/log', [$floor, 'log'], ['perm' => ['Production', 'create']]);
 $r->get('/downtime', [$floor, 'downtime'], ['perm' => ['Production', 'read']]);
@@ -159,6 +191,7 @@ $qc = new QualityController();
 $r->get('/quality', [$qc, 'index'], ['perm' => ['QC', 'read']]);
 $r->get('/quality/new', [$qc, 'create'], ['perm' => ['QC', 'create']]);
 $r->post('/quality', [$qc, 'store'], ['perm' => ['QC', 'create']]);
+$r->post('/quality/decision', [$qc, 'decide'], ['perm' => ['QC', 'create']]);
 // QC sheet setup and the machine board: registered before /quality/{id} too
 $qcSetup = new QcSetupController();
 $r->get('/quality/setup', [$qcSetup, 'index'], ['perm' => ['QC', 'read']]);
@@ -179,6 +212,11 @@ $r->post('/quality/sheets/{id}/close', [$sheets, 'close'], ['perm' => ['QC', 'up
 $r->get('/quality/{id}', [$qc, 'show'], ['perm' => ['QC', 'read']]);
 
 $dispatch = new DispatchController();
+$packing = new PackingController();
+$r->get('/packing', [$packing, 'index'], ['perm' => ['Dispatch', 'read']]);
+$r->get('/packing/{id}', [$packing, 'show'], ['perm' => ['Dispatch', 'read']]);
+$r->post('/packing/{id}/check', [$packing, 'check'], ['perm' => ['Dispatch', 'create']]);
+$r->post('/packing/{id}/finish', [$packing, 'finish'], ['perm' => ['Dispatch', 'create']]);
 $r->get('/dispatch', [$dispatch, 'index'], ['perm' => ['Dispatch', 'read']]);
 $r->get('/dispatch/new', [$dispatch, 'create'], ['perm' => ['Dispatch', 'create']]);
 $r->post('/dispatch', [$dispatch, 'store'], ['perm' => ['Dispatch', 'create']]);

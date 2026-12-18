@@ -8,7 +8,7 @@ npm or build step.
 | Need | Minimum | Check |
 |---|---|---|
 | PHP | 8.0 or newer (tested on 8.3) | `php -v` |
-| PHP extensions | `pdo_mysql`, `mbstring`, `json`, `openssl` | `php -m` |
+| PHP extensions | `pdo_mysql`, `mbstring`, `json`, `openssl`, `fileinfo` | `php -m` |
 | MySQL | 8.0.16 or newer (tested on 8.0.45) | `mysql --version` |
 | MySQL command-line client | the `mysql` program, on PATH | `mysql --version` |
 | A MySQL account that can create databases and users | usually `root` | `mysql -u root -p` |

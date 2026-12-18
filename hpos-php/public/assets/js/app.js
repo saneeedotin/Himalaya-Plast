@@ -1,4 +1,55 @@
 (function () {
+  document.querySelectorAll('input[type="password"]').forEach(function (input) {
+    var group = document.createElement('div');
+    group.className = 'password-entry';
+    input.before(group);
+    group.appendChild(input);
+    var button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'password-toggle';
+    button.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="eye-slash" d="m3 3 18 18"/></svg>';
+    button.setAttribute('aria-controls', input.id);
+    var label = input.labels[0].textContent.replace(/\s*\*\s*$/, '').toLowerCase();
+    function setVisible(visible) {
+      input.type = visible ? 'text' : 'password';
+      button.title = (visible ? 'Hide ' : 'Show ') + label;
+      button.setAttribute('aria-label', button.title);
+    }
+    setVisible(false);
+    group.appendChild(button);
+    button.addEventListener('click', function () { setVisible(input.type === 'password'); });
+    window.addEventListener('pagehide', function () { setVisible(false); });
+
+    var warning = document.createElement('span');
+    warning.className = 'hint';
+    warning.setAttribute('role', 'status');
+    group.after(warning);
+    function checkCaps(event) {
+      warning.textContent = event.getModifierState('CapsLock') ? 'Caps Lock is on.' : '';
+    }
+    input.addEventListener('keydown', checkCaps);
+    input.addEventListener('keyup', checkCaps);
+    input.addEventListener('blur', function () { warning.textContent = ''; });
+  });
+
+  document.querySelectorAll('input[name="confirm_password"]').forEach(function (confirm) {
+    var password = confirm.form.elements.new_password;
+    function checkMatch() {
+      confirm.setCustomValidity(confirm.value && confirm.value !== password.value ? 'The passwords do not match.' : '');
+    }
+    confirm.addEventListener('input', checkMatch);
+    password.addEventListener('input', checkMatch);
+    confirm.addEventListener('change', checkMatch);
+    password.addEventListener('change', checkMatch);
+  });
+
+  document.addEventListener('click', function (event) {
+    var edit = event.target.closest('[data-edit-po]');
+    if (edit) document.getElementById('edit-po-' + edit.dataset.editPo).showModal();
+    var close = event.target.closest('[data-close-dialog]');
+    if (close) close.closest('dialog').close();
+  });
+
   // mobile menu: the dock's Menu button opens the sidebar drawer; a tap outside closes it
   var toggle = document.querySelector('.menu-toggle');
   var sidebar = document.getElementById('sidebar');
@@ -6,7 +57,19 @@
     var setOpen = function (open) {
       sidebar.classList.toggle('open', open);
       toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) {
+        var target = sidebar.querySelector('a.active') || sidebar.querySelector('a');
+        if (target) target.focus();
+      } else if (sidebar.contains(document.activeElement)) {
+        toggle.focus();
+      }
     };
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && sidebar.classList.contains('open')) {
+        setOpen(false);
+        toggle.focus();
+      }
+    });
     toggle.addEventListener('click', function () { setOpen(!sidebar.classList.contains('open')); });
     document.addEventListener('click', function (e) {
       if (sidebar.classList.contains('open') && !sidebar.contains(e.target) && !toggle.contains(e.target)) { setOpen(false); }
@@ -179,13 +242,8 @@
   }
 
   // ---- Web Push: the card on the Notifications page -------------------------------------------------------------------
-  var preview = document.querySelector('[data-push-preview]');
   var card = document.querySelector('[data-push-card]');
-  if (preview && toast) {
-    preview.addEventListener('click', function () {
-      toast({ title: 'HPOS alert preview', message: 'New alerts appear like this while HPOS is open.', priority: 'UPDATE', url: window.location.href });
-    });
-  } else if (card) {
+  if (card) {
     var say = card.querySelector('[data-push-state]');
     var bOn = card.querySelector('[data-push-enable]');
     var bOff = card.querySelector('[data-push-disable]');
@@ -398,3 +456,100 @@
     }
   });
 })();
+'use strict';
+// Show the same limits the server verifies again when the inspector signs.
+document.addEventListener('DOMContentLoaded', function () {
+  const form = document.querySelector('[data-inspection]');
+  if (!form) return;
+  const decision = form.elements.result;
+  const approve = decision.querySelector('option[value="PASS"]');
+  const rows = form.querySelectorAll('.qc-reading');
+  function evaluateReadings() {
+    let faults = 0;
+    let missing = 0;
+    rows.forEach(function (row) {
+      const input = row.querySelector('input,select');
+      const value = input.value.trim();
+      const {low, high, bad} = row.dataset;
+      const failed = value !== '' && ((low !== '' && Number(value) < Number(low)) ||
+        (high !== '' && Number(value) > Number(high)) || bad.split(/[;,]/).includes(value));
+      if (failed) faults++;
+      if (!value) missing++;
+      row.classList.toggle('is-fault', failed);
+      row.querySelector('span').textContent = !value ? 'No reading' : failed ? 'Outside specification' :
+        (low || high || bad) ? 'Within specification' : 'Manual review';
+    });
+    if (approve) {
+      approve.disabled = !!(faults || missing || !rows.length);
+      if (approve.disabled && decision.value === 'PASS') decision.value = '';
+    }
+    form.querySelector('[data-verdict-hint]').textContent = faults ?
+      'Approval blocked. Check the flagged readings and record the next action.' :
+      missing ? 'Enter all readings before approval. You can place the batch on hold with a reason.' :
+      'Verify the readings against the product specification before signing.';
+    form.elements.notes.required = decision.value !== 'PASS';
+    const confirm = form.querySelector('[data-scrap-confirm]');
+    if (confirm) {
+      confirm.hidden = decision.value !== 'SCRAP';
+      form.elements.write_off.required = !confirm.hidden;
+      if (confirm.hidden) form.elements.write_off.checked = false;
+    }
+  }
+  form.addEventListener('input', evaluateReadings);
+  evaluateReadings();
+});
+
+document.querySelectorAll('[data-sheet-form]').forEach(form => {
+  form.elements.job_card_id.addEventListener('change', event => {
+    const target = new URL(location.href);
+    target.pathname = form.getAttribute('action') + '/new';
+    target.searchParams.set('job_card', event.target.value);
+    location.assign(target);
+  });
+  form.addEventListener('input', event => {
+    const field = event.target;
+    const cell = document.querySelector('[data-paper="' + field.name + '"]');
+    if (cell) cell.textContent = field.name === 'first' ? 'R-' + field.value.padStart(2, '0') : field.value;
+  });
+});
+
+document.querySelectorAll('[data-verify-carton]').forEach(form => {
+  const rows = Array.from(document.querySelectorAll('[data-pc]'));
+  const feedback = document.querySelector('[data-carton-feedback]');
+  const {serial, metres, weight} = form.elements;
+  const normalize = value => value.trim().toUpperCase();
+  function checkCarton() {
+    const code = normalize(serial.value);
+    const exact = rows.find(row => normalize(row.dataset.pc) === code);
+    const matches = exact ? [exact] : rows.filter(row => normalize(row.dataset.printed) === code);
+    const match = code && matches.length === 1 ? matches[0] : null;
+    rows.forEach(row => row.classList.toggle('packing-selected', row === match));
+    if (!match) {
+      feedback.textContent = !code ? '' : matches.length ? 'Multiple matches. Use the HPOS serial.' : 'No matching carton on this order.';
+      return;
+    }
+    const info = match.dataset;
+    const issues = [];
+    if (metres.value && Number(metres.value) !== Number(info.length)) issues.push('length');
+    if (weight.value && Number(weight.value) !== Number(info.kg)) issues.push('weight');
+    feedback.textContent = info.pc + ' · ' + (info.checked ? 'Already checked' :
+      issues.length ? 'Recheck ' + issues.join(' and ') :
+      metres.value && weight.value ? 'Length and weight match production' : 'Enter the physical measurements');
+  }
+  form.addEventListener('input', checkCarton);
+  serial.addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      metres.focus();
+    }
+  });
+  document.querySelectorAll('[data-select-carton]').forEach(link => {
+    link.addEventListener('click', () => {
+      serial.value = link.closest('[data-pc]').dataset.pc;
+      metres.value = weight.value = '';
+      checkCarton();
+      metres.focus();
+    });
+  });
+  checkCarton();
+});

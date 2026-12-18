@@ -566,6 +566,7 @@ BEGIN
   IF v_party IS NULL AND p_kind = 'SALES' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Choose the customer'; END IF;
   IF v_party IS NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Choose the supplier'; END IF;
 
+  START TRANSACTION;
   IF v_id IS NOT NULL THEN
     SELECT status, note_number INTO v_status, v_no FROM credit_notes WHERE id = v_id FOR UPDATE;
     IF v_status IS NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Note not found'; END IF;
@@ -594,7 +595,6 @@ BEGIN
   SELECT setting_value INTO v_state FROM system_settings WHERE setting_key = 'company_state_code';
   SET v_inter = (v_gstin IS NOT NULL AND v_gstin <> '' AND LEFT(v_gstin, 2) <> IFNULL(v_state, '24'));
 
-  START TRANSACTION;
     IF v_id IS NULL THEN
       CALL sp_next_doc_no(IF(p_kind = 'SALES', 'CN', 'DN'), v_no);
       SET v_id = UUID();
@@ -632,12 +632,30 @@ DROP PROCEDURE IF EXISTS sp_credit_note_post $$
 CREATE PROCEDURE sp_credit_note_post(IN p_actor CHAR(36), IN p_id CHAR(36))
 BEGIN
   DECLARE v_status VARCHAR(12); DECLARE v_total DECIMAL(16,2); DECLARE v_si CHAR(36); DECLARE v_pi CHAR(36);
+  DECLARE v_limit DECIMAL(16,2); DECLARE v_used DECIMAL(16,2); DECLARE v_inv_status VARCHAR(20);
   DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
   CALL sp_require_permission(p_actor, 'Accounts', 'update');
+  SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
   START TRANSACTION;
     SELECT status, total_amount, sales_invoice_id, purchase_invoice_id INTO v_status, v_total, v_si, v_pi FROM credit_notes WHERE id = p_id FOR UPDATE;
     IF v_status IS NULL OR v_status <> 'DRAFT' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Note not found or already posted'; END IF;
     IF v_total <= 0 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'The note has no value'; END IF;
+    -- Serialise competing drafts on their invoice and recheck the latest posted balance.
+    IF v_si IS NOT NULL THEN
+      SELECT total_amount, status INTO v_limit, v_inv_status FROM sales_invoices WHERE id = v_si FOR UPDATE;
+      SELECT COALESCE(SUM(total_amount), 0) INTO v_used FROM credit_notes WHERE sales_invoice_id = v_si AND status = 'POSTED';
+    ELSEIF v_pi IS NOT NULL THEN
+      SELECT total_amount, status INTO v_limit, v_inv_status FROM purchase_invoices WHERE id = v_pi FOR UPDATE;
+      SELECT COALESCE(SUM(total_amount), 0) INTO v_used FROM credit_notes WHERE purchase_invoice_id = v_pi AND status = 'POSTED';
+    END IF;
+    IF v_si IS NOT NULL OR v_pi IS NOT NULL THEN
+      IF v_inv_status IS NULL OR v_inv_status NOT IN ('UNPAID','PARTIAL','PAID') THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Only a posted invoice can be credited';
+      END IF;
+      IF v_used + v_total > v_limit THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Posted notes would total more than the invoice';
+      END IF;
+    END IF;
     UPDATE credit_notes SET status = 'POSTED' WHERE id = p_id;
     IF v_si IS NOT NULL THEN CALL sp_recalc_sales_invoice(v_si); END IF;
     IF v_pi IS NOT NULL THEN CALL sp_recalc_purchase_invoice(v_pi); END IF;

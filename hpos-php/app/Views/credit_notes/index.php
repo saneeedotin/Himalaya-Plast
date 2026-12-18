@@ -17,7 +17,7 @@ $kinds = App\Controllers\CreditNoteController::KINDS; ?>
 </nav>
 <div class="card flush">
 <table class="table">
-  <thead><tr><th>Note</th><th>Party</th><th>Invoice</th><th>Date</th><th>Reason</th><th>Status</th><th class="num">Total</th></tr></thead>
+  <thead><tr><th>Note</th><th>Party</th><th>Invoice</th><th>Date</th><th>Reason</th><th>Status</th><th class="num">Total</th><th class="row-tools">Actions</th></tr></thead>
   <tbody>
   <?php foreach ($rows as $n): ?>
     <tr>
@@ -28,9 +28,10 @@ $kinds = App\Controllers\CreditNoteController::KINDS; ?>
       <td><?= e($n['reason']) ?></td>
       <td><?= status_pill($n['status']) ?></td>
       <td class="num"><?= e(fmt_num($n['total_amount'])) ?></td>
+      <td class="row-tools"><?= row_actions('/credit-notes/' . $n['id'], 'Accounts', $n['note_number'], $n['status'] === 'DRAFT', $n['status'] === 'DRAFT') ?></td>
     </tr>
   <?php endforeach; ?>
-  <?php if (!$rows): ?><tr><td colspan="7" class="muted">No notes yet. A credit note reduces what a customer owes (a return or a discount after billing); a debit note reduces what you owe a supplier.</td></tr><?php endif; ?>
+  <?php if (!$rows): ?><tr><td colspan="8" class="muted">No notes yet. A credit note reduces what a customer owes (a return or a discount after billing); a debit note reduces what you owe a supplier.</td></tr><?php endif; ?>
   </tbody>
 </table>
 </div>

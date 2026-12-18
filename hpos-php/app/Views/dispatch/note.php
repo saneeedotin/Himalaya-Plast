@@ -11,6 +11,7 @@ foreach ($cartons as $c) {
   <h1>Delivery note <?= e($dn['dn_number']) ?></h1>
   <dl class="facts">
     <div><dt>Customer</dt><dd><?= e($dn['customer_name']) ?></dd></div>
+    <?php if ($dn['weight_kg']!==null): ?><div><dt>Verified weight</dt><dd><?= e(trim_zeros(fmt_num($dn['weight_kg'],3))) ?> kg</dd></div><?php endif; ?>
     <div><dt>Order</dt><dd><?= e($dn['order_number']) ?></dd></div>
     <div><dt>Date</dt><dd><?= e(substr((string) ($dn['dispatched_at'] ?: $dn['created_at']), 0, 10)) ?></dd></div>
     <div><dt>Transporter</dt><dd><?= e($dn['transporter_name'] ?: '') ?></dd></div>
@@ -21,10 +22,10 @@ foreach ($cartons as $c) {
     <thead><tr><th>Item</th><th>Batch</th><th class="num">Cartons</th><th class="num">Metres</th></tr></thead>
     <tbody>
     <?php foreach ($byBatch as $batch => $b): ?>
-      <tr><td><?= e($b['item']) ?></td><td><?= e($batch) ?></td><td class="num"><?= (int) $b['cartons'] ?></td><td class="num"><?= e(fmt_num($b['qty'], 0)) ?></td></tr>
+      <tr><td><?= e($b['item']) ?></td><td><?= e($batch) ?></td><td class="num"><?= (int) $b['cartons'] ?></td><td class="num"><?= e(trim_zeros(fmt_num($b['qty'],3))) ?></td></tr>
     <?php endforeach; ?>
     </tbody>
-    <tfoot><tr><td colspan="2">Total</td><td class="num"><?= count($cartons) ?></td><td class="num"><?= e(fmt_num(array_sum(array_column($byBatch, 'qty')), 0)) ?></td></tr></tfoot>
+    <tfoot><tr><td colspan="2">Total</td><td class="num"><?= count($cartons) ?></td><td class="num"><?= e(trim_zeros(fmt_num(array_sum(array_column($byBatch, 'qty')),3))) ?></td></tr></tfoot>
   </table>
   <div class="signatures"><span>Dispatched by</span><span>Received by</span></div>
 </article>

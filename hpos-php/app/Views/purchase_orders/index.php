@@ -15,7 +15,7 @@ $statuses = ['DRAFT' => 'Draft', 'SUBMITTED' => 'Submitted', 'PARTIAL' => 'Parti
 </nav>
 <div class="card flush">
 <table class="table">
-  <thead><tr><th>PO</th><th>Supplier</th><th>Date</th><th>Status</th><th class="num">Lines</th><th class="num">Total</th></tr></thead>
+  <thead><tr><th>PO</th><th>Supplier</th><th>Date</th><th>Status</th><th class="num">Lines</th><th class="num">Total</th><th class="row-tools">Actions</th></tr></thead>
   <tbody>
   <?php foreach ($orders as $o): ?>
     <tr>
@@ -25,9 +25,10 @@ $statuses = ['DRAFT' => 'Draft', 'SUBMITTED' => 'Submitted', 'PARTIAL' => 'Parti
       <td><?= status_pill($o['status']) ?></td>
       <td class="num"><?= (int) $o['line_count'] ?></td>
       <td class="num"><?= e(fmt_num($o['total_amount'])) ?></td>
+      <td class="row-tools"><?= row_actions('/purchase-orders/' . $o['id'], 'PurchaseOrders', $o['po_number'], $o['status'] === 'DRAFT', $o['status'] === 'DRAFT') ?></td>
     </tr>
   <?php endforeach; ?>
-  <?php if (!$orders): ?><tr><td colspan="6" class="muted">No purchase orders.</td></tr><?php endif; ?>
+  <?php if (!$orders): ?><tr><td colspan="7" class="muted">No purchase orders.</td></tr><?php endif; ?>
   </tbody>
 </table>
 </div>

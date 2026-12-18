@@ -6,9 +6,11 @@ no framework) in front of a MySQL database that holds every business rule as sto
 
 ```
 hpos-php/      the web app (PHP) and its command-line tools
-database/mysql/  the database: 21 SQL files, loaded in order
-docs/          deploy guide, handover notes, permissions, demo walkthrough
+database/mysql/  29 SQL files, loaded in order
+docs/          deploy guide, handover notes, permissions
 ```
+
+See [Order journey setup](docs/ORDER-JOURNEY-SETUP.md) for existing database upgrades, owner assignment, enquiry and quotation history, and local PO document reading.
 
 ## Quick start (about five minutes)
 
@@ -45,20 +47,7 @@ $env:HPOS_DB_ADMIN_PASS = 'mysql-root-password'; $env:HPOS_ADMIN_PASSWORD = 'a-l
 Other options (`--host`, `--port`, `--admin-user`, `--db`, `--app-user`, `--admin-email`, `--no-config`) are listed at
 the top of [`hpos-php/tools/install.php`](hpos-php/tools/install.php).
 
-### Try it with demo data
-
-```bash
-cd hpos-php
-php tools/install.php --demo
-```
-
-This makes a separate `hpos_demo` database and loads a small demo factory: three customers, suppliers, raw materials,
-finished goods, and four orders at different stages (draft, confirmed, in production, dispatched and part-paid).
-The demo account has full rights on that database, so use `--demo` for trying things out, never for real data.
-[docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) is a 12-minute script that tours every module with it.
-
-A machine has one `config/config.php`, so it points at either the real or the demo database. To switch, delete
-`hpos-php/config/config.php` and install again (use `--app-user=<new name>` if the first account name is taken).
+A fresh installation contains the administrator account and system reference data. Add your own customers, suppliers, items and opening balances before entering transactions.
 
 ## Is it working?
 
@@ -98,7 +87,6 @@ cron for alerts and backups, a restore drill, and the go-live checklist.
 | [docs/DEPLOY.md](docs/DEPLOY.md) | Production deployment, backups, scheduled jobs, push notifications |
 | [docs/HANDOVER.md](docs/HANDOVER.md) | What the system does and what is left |
 | [docs/PERMISSIONS.md](docs/PERMISSIONS.md) | Who can do what, by role |
-| [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) | Demo script |
 | [database/mysql/README.md](database/mysql/README.md) | The SQL files and the rules they enforce |
 | [hpos-php/README.md](hpos-php/README.md) | App layout, command-line tools, running the tests |
 

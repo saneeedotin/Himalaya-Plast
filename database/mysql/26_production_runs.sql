@@ -1,0 +1,297 @@
+-- Lot-specific production on released order lines. Physical stock moves only on consumption.
+USE hpos;
+SET NAMES utf8mb4;
+
+CREATE TABLE IF NOT EXISTS run_material_moves (
+  move_id CHAR(36) PRIMARY KEY,
+  job_id CHAR(36) NOT NULL,
+  batch_id CHAR(36),
+  FOREIGN KEY (move_id) REFERENCES machine_stock_moves(id),
+  FOREIGN KEY (job_id) REFERENCES job_cards(id),
+  FOREIGN KEY (batch_id) REFERENCES batches(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS production_entries (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  job_id CHAR(36) NOT NULL,
+  kind VARCHAR(10) NOT NULL,
+  amount DECIMAL(16,3) NOT NULL,
+  actor_id CHAR(36) NOT NULL,
+  logged_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  FOREIGN KEY (job_id) REFERENCES job_cards(id),
+  FOREIGN KEY (actor_id) REFERENCES users(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS production_cartons (
+  serial VARCHAR(60) PRIMARY KEY,
+  job_id CHAR(36) NOT NULL,
+  batch_id CHAR(36) NOT NULL,
+  printed_ref VARCHAR(60),
+  metres DECIMAL(16,3) NOT NULL,
+  weight_kg DECIMAL(12,3) NOT NULL,
+  actor_id CHAR(36) NOT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  void_by CHAR(36), void_reason VARCHAR(200), void_at DATETIME(3),
+  live_ref VARCHAR(60) GENERATED ALWAYS AS (IF(void_at IS NULL,printed_ref,NULL)) STORED,
+  UNIQUE (batch_id,live_ref),
+  FOREIGN KEY (job_id) REFERENCES job_cards(id),
+  FOREIGN KEY (batch_id) REFERENCES batches(id),
+  FOREIGN KEY (actor_id) REFERENCES users(id),
+  FOREIGN KEY (void_by) REFERENCES users(id),
+  CHECK (metres>0 AND weight_kg>0)
+) ENGINE=InnoDB;
+
+CREATE OR REPLACE VIEW v_run_lots AS
+SELECT r.job_id,m.workstation_id,m.item_id,r.batch_id,MIN(m.created_at) AS issued_at,
+ SUM(IF(m.kind='ISSUE',m.qty,-m.qty)) AS held,
+ SUM(IF(m.kind='CONSUME',m.qty,0)) AS used_qty,COUNT(*) AS moves
+FROM run_material_moves r JOIN machine_stock_moves m ON m.id=r.move_id
+GROUP BY r.job_id,m.workstation_id,m.item_id,r.batch_id;
+
+-- Use the frozen recipe. Round cumulative line totals to the precision of the order reservation.
+CREATE OR REPLACE VIEW v_run_recipe AS
+SELECT w.id AS wo,w.sales_order_id,w.planned_qty,i.id AS item_id,
+ SUM(j.qty / CAST(s.recipe->>'$.output' AS DECIMAL(18,6)) /
+   (1-CAST(s.recipe->>'$.scrap' AS DECIMAL(10,6)))) AS per_m
+FROM production_slots s JOIN work_orders w ON w.id=s.work_order_id
+JOIN JSON_TABLE(s.recipe,'$.ingredients.*' COLUMNS(
+  material CHAR(36) PATH '$.material',qty DECIMAL(18,6) PATH '$.qty')) j
+JOIN items i ON i.id=(j.material COLLATE utf8mb4_unicode_ci)
+GROUP BY w.id,w.sales_order_id,w.planned_qty,i.id;
+
+CREATE OR REPLACE VIEW v_run_targets AS
+SELECT t.*,ROUND(cumulative,3)-ROUND(cumulative-per_m*planned_qty,3) AS target
+FROM (SELECT r.*,SUM(per_m*planned_qty) OVER(PARTITION BY sales_order_id,item_id ORDER BY wo) AS cumulative
+  FROM v_run_recipe r) t;
+
+CREATE OR REPLACE VIEW v_run_need AS
+SELECT j.id AS job_id,t.item_id,t.target,t.planned_qty,j.good_qty,
+ COALESCE(a.used_qty,0) AS used_qty,COALESCE(a.held,0) AS held,COALESCE(a.moves,0) AS moves,
+ -- Only charge the increase in cumulative output. Older metres were already posted.
+ ROUND(t.target*j.good_qty/t.planned_qty,3) AS prior_requirement,
+ GREATEST(0,t.target-ROUND(t.target*j.good_qty/t.planned_qty,3)-COALESCE(a.held,0)) AS to_issue
+FROM v_run_targets t JOIN job_cards j ON j.work_order_id=t.wo
+LEFT JOIN (SELECT job_id,item_id,SUM(held) AS held,SUM(used_qty) AS used_qty,SUM(moves) AS moves
+ FROM v_run_lots GROUP BY job_id,item_id) a ON a.job_id=j.id AND a.item_id=t.item_id;
+
+-- Only positive balances are selectable. Older inventory may have no recorded receipt lot.
+CREATE OR REPLACE VIEW v_run_store AS
+SELECT b.item_id,b.id AS batch_id,b.batch_number,
+ SUM(IF(l.movement_type IN ('RECEIPT','PRODUCTION_OUTPUT','PRODUCTION','RECOVERY','ADJUSTMENT_IN'),l.quantity,-l.quantity))
+ -COALESCE((SELECT SUM(held) FROM v_run_lots WHERE batch_id=b.id),0) AS remaining
+FROM batches b JOIN stock_ledger_entries l ON l.batch_id=b.id AND l.item_id=b.item_id
+WHERE b.source<>'EXTRUSION' GROUP BY b.item_id,b.id,b.batch_number
+UNION ALL
+SELECT l.item_id,NULL,'Unbatched stock',
+ SUM(IF(l.movement_type IN ('RECEIPT','PRODUCTION_OUTPUT','PRODUCTION','RECOVERY','ADJUSTMENT_IN'),l.quantity,-l.quantity))
+ -COALESCE((SELECT SUM(held) FROM v_run_lots WHERE item_id=l.item_id AND batch_id IS NULL),0)
+FROM stock_ledger_entries l WHERE l.batch_id IS NULL GROUP BY l.item_id;
+
+CREATE OR REPLACE VIEW v_run_summary AS
+SELECT c.*,s.line_id,w.fg_batch_number,b.id AS batch_id,o.order_number,j.planned_start,j.planned_end,
+ (COALESCE(o.status NOT IN ('CONFIRMED','IN_PRODUCTION','READY_TO_DISPATCH'),0)
+   OR EXISTS(SELECT 1 FROM carton_labels cl JOIN delivery_notes dn ON dn.id=cl.delivery_note_id
+      WHERE cl.batch_id=b.id AND dn.status='DRAFT')) AS cartons_locked,
+ COALESCE(k.metres,0) AS boxed,COALESCE(k.cartons,0) AS cartons,COALESCE(k.weight,0) AS weight_kg,COALESCE(k.revision,0) AS revision,
+ (SELECT COUNT(*) FROM job_card_steps WHERE job_card_id=c.job_card_id) AS steps,
+ (SELECT COUNT(*) FROM v_run_need WHERE job_id=c.job_card_id AND to_issue>0 AND held=0) AS missing
+FROM v_job_card_live c JOIN job_cards j ON j.id=c.job_card_id JOIN work_orders w ON w.id=c.work_order_id
+LEFT JOIN sales_orders o ON o.id=w.sales_order_id LEFT JOIN production_slots s ON s.work_order_id=w.id
+LEFT JOIN batches b ON b.batch_number=w.fg_batch_number AND b.item_id=w.fg_item_id
+LEFT JOIN (SELECT job_id,SUM(void_at IS NULL) AS cartons,SUM(IF(void_at IS NULL,metres,0)) AS metres,
+ SUM(IF(void_at IS NULL,weight_kg,0)) AS weight,COUNT(*)+COUNT(void_at) AS revision
+ FROM production_cartons GROUP BY job_id) k ON k.job_id=c.job_card_id;
+
+DELIMITER $$
+DROP PROCEDURE IF EXISTS sp_production_cartons $$
+CREATE PROCEDURE sp_production_cartons(IN p_actor CHAR(36),IN p_query VARCHAR(100))
+BEGIN
+  CALL sp_require_permission(p_actor,'Production','read');
+  SELECT pc.serial,pc.printed_ref,pc.created_at,pc.metres,pc.weight_kg,pc.void_at,pc.job_id,
+         b.batch_number,j.workstation_code,j.work_order_number,j.fg_code,o.order_number,u.name,j.sales_order_id,
+         x.disposition,c.carton_code,c.delivery_note_id
+    FROM production_cartons pc JOIN batches b ON b.id=pc.batch_id
+    LEFT JOIN packing_checks x ON x.serial=pc.serial LEFT JOIN carton_labels c ON c.id=x.label_id
+    JOIN v_job_card_live j ON j.job_card_id=pc.job_id LEFT JOIN sales_orders o ON o.id=j.sales_order_id
+    JOIN users u ON u.id=pc.actor_id
+    WHERE p_query='' OR LOCATE(p_query,pc.serial)>0 OR LOCATE(p_query,pc.printed_ref)>0 OR LOCATE(p_query,c.carton_code)>0
+      OR LOCATE(p_query,b.batch_number)>0 OR LOCATE(p_query,o.order_number)>0
+      OR LOCATE(p_query,j.work_order_number)>0 OR LOCATE(p_query,j.fg_code)>0
+    ORDER BY pc.created_at DESC,pc.serial DESC LIMIT 101;
+END $$
+
+DROP PROCEDURE IF EXISTS sp_run_queue $$
+CREATE PROCEDURE sp_run_queue(IN p_actor CHAR(36))
+BEGIN
+  CALL sp_require_permission(p_actor,'Stock','read');
+  SELECT * FROM v_run_summary WHERE line_id IS NOT NULL AND (status IN ('QUEUED','ACTIVE')
+    OR EXISTS(SELECT 1 FROM v_run_lots WHERE job_id=job_card_id AND held>0))
+  ORDER BY planned_start,workstation_code;
+END $$
+
+DROP PROCEDURE IF EXISTS sp_run_detail $$
+CREATE PROCEDURE sp_run_detail(IN p_actor CHAR(36),IN p_job CHAR(36),IN p_store BOOLEAN)
+BEGIN
+  IF p_store THEN CALL sp_require_permission(p_actor,'Stock','read');
+  ELSE CALL sp_require_permission(p_actor,'Production','read'); END IF;
+  SELECT * FROM v_run_summary WHERE job_card_id=p_job AND (NOT p_store OR line_id IS NOT NULL);
+  SELECT n.*,i.code,i.name,i.uom,GREATEST(0,COALESCE(v.physical_stock,0)-COALESCE(
+    (SELECT SUM(IF(kind='ISSUE',qty,-qty)) FROM machine_stock_moves WHERE item_id=n.item_id),0)) AS in_store
+    FROM v_run_need n JOIN items i ON i.id=n.item_id LEFT JOIN v_stock_balance v ON v.item_id=i.id
+    WHERE n.job_id=p_job ORDER BY i.code;
+  SELECT l.* FROM v_run_store l JOIN v_run_need n ON n.item_id=l.item_id
+    WHERE n.job_id=p_job AND l.remaining>0 AND fn_can(p_actor,'Stock','create') ORDER BY l.batch_id IS NULL,l.batch_number;
+  SELECT l.*,b.batch_number FROM v_run_lots l LEFT JOIN batches b ON b.id=l.batch_id
+    WHERE l.job_id=p_job AND l.held>0 ORDER BY l.issued_at;
+  SELECT m.created_at,m.by_name,m.kind,m.qty,i.code,i.uom,b.batch_number
+    FROM run_material_moves r JOIN machine_stock_moves m ON m.id=r.move_id
+    JOIN items i ON i.id=m.item_id LEFT JOIN batches b ON b.id=r.batch_id
+    WHERE r.job_id=p_job ORDER BY m.created_at DESC,m.id DESC;
+  IF NOT p_store THEN
+    SELECT c.*,u.name,v.name AS void_name FROM production_cartons c JOIN users u ON u.id=c.actor_id
+      LEFT JOIN users v ON v.id=c.void_by WHERE c.job_id=p_job ORDER BY c.created_at DESC,c.serial DESC;
+    SELECT e.*,u.name FROM production_entries e JOIN users u ON u.id=e.actor_id WHERE e.job_id=p_job ORDER BY e.id DESC;
+  END IF;
+END $$
+
+DROP PROCEDURE IF EXISTS sp_run_transfer $$
+CREATE PROCEDURE sp_run_transfer(IN p_actor CHAR(36),IN p_job CHAR(36),IN p_kind VARCHAR(10),
+ IN p_item CHAR(36),IN p_batch CHAR(36),IN p_qty DECIMAL(16,3),IN p_version INT)
+BEGIN
+  DECLARE v_ws CHAR(36); DECLARE v_status VARCHAR(20); DECLARE v_order CHAR(36);
+  DECLARE v_move CHAR(36); DECLARE v_code VARCHAR(80); DECLARE v_lot VARCHAR(100);
+  DECLARE v_moves INT; DECLARE v_left DECIMAL(16,3); DECLARE v_store DECIMAL(16,3);
+  DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
+  CALL sp_require_permission(p_actor,'Stock','create');
+  IF COALESCE(p_qty,0)<=0 OR COALESCE(p_kind,'') NOT IN ('ISSUE','RETURN') THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Choose an issue or return and enter a positive quantity.';
+  END IF;
+  SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
+  START TRANSACTION;
+  SELECT j.workstation_id,j.status,w.sales_order_id INTO v_ws,v_status,v_order
+    FROM job_cards j JOIN work_orders w ON w.id=j.work_order_id JOIN production_slots s ON s.work_order_id=w.id
+    WHERE j.id=p_job FOR UPDATE;
+  SELECT code INTO v_code FROM items WHERE id=p_item FOR UPDATE;
+  SELECT moves,to_issue INTO v_moves,v_left FROM v_run_need WHERE job_id=p_job AND item_id=p_item;
+  IF v_ws IS NULL OR v_moves IS NULL OR NOT (v_moves <=> p_version) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Check the released job and material. Reload the current balance.';
+  END IF;
+  IF p_kind='ISSUE' THEN
+    IF v_status='COMPLETED' OR NOT EXISTS(SELECT 1 FROM sales_orders WHERE id=v_order AND status IN ('CONFIRMED','IN_PRODUCTION') FOR UPDATE)
+      OR p_qty>v_left THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Issue only the remaining requirement for an open job.'; END IF;
+    SELECT physical_stock-COALESCE((SELECT SUM(IF(kind='ISSUE',qty,-qty)) FROM machine_stock_moves WHERE item_id=p_item),0)
+      INTO v_store FROM v_stock_balance WHERE item_id=p_item;
+    IF p_qty>COALESCE(v_store,0) OR NOT EXISTS(SELECT 1 FROM v_run_store
+      WHERE item_id=p_item AND batch_id <=> p_batch AND remaining>=p_qty) THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='The selected lot or store balance cannot cover this issue.';
+    END IF;
+  ELSEIF NOT EXISTS(SELECT 1 FROM v_run_lots WHERE job_id=p_job AND item_id=p_item
+    AND batch_id <=> p_batch AND workstation_id=v_ws AND held>=p_qty) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Return only unused material from this job and lot.';
+  END IF;
+  SET v_move=UUID();
+  SET v_lot=COALESCE((SELECT batch_number FROM batches WHERE id=p_batch),'Unbatched stock');
+  INSERT INTO machine_stock_moves(id,workstation_id,item_id,kind,qty,reference_id,note,by_user_id,by_name)
+    SELECT v_move,v_ws,p_item,p_kind,p_qty,p_job,CONCAT(w.work_order_number,' / ',v_lot),p_actor,u.name
+    FROM users u JOIN job_cards j ON j.id=p_job JOIN work_orders w ON w.id=j.work_order_id WHERE u.id=p_actor;
+  INSERT INTO run_material_moves VALUES(v_move,p_job,p_batch);
+  INSERT INTO order_events(order_id,actor_id,action,detail)
+    SELECT v_order,p_actor,IF(p_kind='ISSUE','Material issued','Material returned'),
+      CONCAT(code,' / ',v_code,' / ',v_lot,' / ',p_qty,' ',(SELECT uom FROM items WHERE id=p_item)) FROM workstations WHERE id=v_ws;
+  COMMIT;
+END $$
+
+-- Called inside the production transaction with the job and order locked.
+DROP PROCEDURE IF EXISTS sp_run_consume $$
+CREATE PROCEDURE sp_run_consume(IN p_actor CHAR(36),IN p_job CHAR(36),IN p_qty DECIMAL(16,3))
+BEGIN
+  DECLARE v_wo CHAR(36); DECLARE v_order CHAR(36); DECLARE v_ws CHAR(36);
+  DECLARE v_item CHAR(36); DECLARE v_batch CHAR(36); DECLARE v_move CHAR(36);
+  DECLARE v_lock INT; DECLARE v_done BOOLEAN DEFAULT FALSE; DECLARE v_take DECIMAL(16,3);
+  DECLARE cur CURSOR FOR
+    SELECT item_id,batch_id,LEAST(held,required_now-prior_qty)
+    FROM (SELECT l.item_id,l.batch_id,l.held,
+      ROUND(n.target*(n.good_qty+p_qty)/n.planned_qty,3)-n.prior_requirement AS required_now,
+      COALESCE(SUM(l.held) OVER(PARTITION BY l.item_id ORDER BY l.issued_at,l.batch_id
+        ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),0) AS prior_qty
+      FROM v_run_lots l JOIN v_run_need n ON n.job_id=l.job_id AND n.item_id=l.item_id
+      WHERE l.job_id=p_job AND l.held>0) x WHERE required_now>prior_qty;
+  DECLARE CONTINUE HANDLER FOR NOT FOUND SET v_done=TRUE;
+
+  SELECT work_order_id,sales_order_id,workstation_id INTO v_wo,v_order,v_ws FROM v_job_card_live WHERE job_card_id=p_job;
+  SELECT COUNT(*) INTO v_lock FROM items WHERE id IN(SELECT item_id FROM v_run_need WHERE job_id=p_job) FOR UPDATE;
+  IF v_lock=0 OR EXISTS(SELECT 1 FROM v_run_need n LEFT JOIN v_stock_balance b ON b.item_id=n.item_id
+    WHERE n.job_id=p_job AND (n.good_qty+p_qty>n.planned_qty
+    OR ROUND(n.target*(n.good_qty+p_qty)/n.planned_qty,3)>n.held+n.prior_requirement
+    OR COALESCE(b.physical_stock,0)<(SELECT SUM(IF(kind='ISSUE',qty,-qty)) FROM machine_stock_moves WHERE item_id=n.item_id)
+    OR COALESCE(b.physical_stock,0)<ROUND(n.target*(n.good_qty+p_qty)/n.planned_qty,3)-n.prior_requirement+
+      (SELECT COALESCE(SUM(quantity),0) FROM stock_reservations WHERE item_id=n.item_id AND status='RESERVED' AND sales_order_id<>v_order))) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Check the remaining metres and issue enough of each material to this job.';
+  END IF;
+  SET v_done=FALSE;
+  OPEN cur;
+  take_loop: LOOP
+    FETCH cur INTO v_item,v_batch,v_take;
+    IF v_done THEN LEAVE take_loop; END IF;
+    SET v_move=UUID();
+    INSERT INTO machine_stock_moves(id,workstation_id,item_id,kind,qty,reference_id,note,by_user_id,by_name)
+      SELECT v_move,v_ws,v_item,'CONSUME',v_take,p_job,CONCAT('Used for ',p_qty,' m'),p_actor,name FROM users WHERE id=p_actor;
+    INSERT INTO run_material_moves VALUES(v_move,p_job,v_batch);
+    INSERT INTO stock_ledger_entries(item_id,batch_id,warehouse,quantity,movement_type,reference_id,notes)
+      VALUES(v_item,v_batch,'MAIN',v_take,'CONSUMPTION',v_wo,CONCAT('Issued lot used on job ',p_job));
+    UPDATE stock_reservations SET status=IF(quantity<=v_take,'CONSUMED',status),quantity=GREATEST(0,quantity-v_take)
+      WHERE sales_order_id=v_order AND item_id=v_item AND status='RESERVED';
+  END LOOP;
+  CLOSE cur;
+END $$
+
+DROP PROCEDURE IF EXISTS sp_run_carton $$
+CREATE PROCEDURE sp_run_carton(IN p_actor CHAR(36),IN p_job CHAR(36),IN p_revision INT,
+ IN p_printed VARCHAR(60),IN p_metres DECIMAL(16,3),IN p_weight DECIMAL(12,3),
+ IN p_void VARCHAR(60),IN p_reason VARCHAR(200))
+BEGIN
+  DECLARE v_order CHAR(36); DECLARE v_batch CHAR(36); DECLARE v_serial VARCHAR(60);
+  DECLARE v_open DECIMAL(16,3); DECLARE v_revision INT; DECLARE v_no VARCHAR(60);
+  DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
+  IF p_void IS NULL THEN CALL sp_require_permission(p_actor,'Production','create');
+  ELSE CALL sp_require_permission(p_actor,'Production','update'); END IF;
+  SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
+  START TRANSACTION;
+  SELECT w.sales_order_id,w.work_order_number,b.id INTO v_order,v_no,v_batch
+    FROM job_cards j JOIN work_orders w ON w.id=j.work_order_id
+    JOIN batches b ON b.batch_number=w.fg_batch_number AND b.item_id=w.fg_item_id AND b.source='EXTRUSION'
+    WHERE j.id=p_job AND j.good_qty>0 AND j.status IN ('ACTIVE','COMPLETED') FOR UPDATE;
+  IF v_batch IS NULL OR (v_order IS NOT NULL AND NOT EXISTS(SELECT 1 FROM sales_orders
+    WHERE id=v_order AND status IN ('CONFIRMED','IN_PRODUCTION','READY_TO_DISPATCH') FOR UPDATE))
+    OR EXISTS(SELECT 1 FROM carton_labels cl JOIN delivery_notes dn ON dn.id=cl.delivery_note_id
+      WHERE cl.batch_id=v_batch AND (dn.status='DRAFT' OR NOT EXISTS(SELECT 1 FROM packing_slips p WHERE p.note_id=dn.id))) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Choose a produced batch that has not entered dispatch.';
+  END IF;
+  SELECT good_qty-boxed,revision INTO v_open,v_revision FROM v_run_summary WHERE job_card_id=p_job;
+  IF NOT (v_revision <=> p_revision) THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Cartons changed. Reload before saving.'; END IF;
+  IF p_void IS NULL THEN
+    IF COALESCE(p_metres,0)<=0 OR COALESCE(p_weight,0)<=0 OR p_metres>v_open THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Enter a positive weight and length within the remaining output.';
+    END IF;
+    SET p_printed=NULLIF(TRIM(p_printed),'');
+    IF EXISTS(SELECT 1 FROM production_cartons WHERE batch_id=v_batch AND live_ref=p_printed) THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='That printed serial is already recorded for this batch.';
+    END IF;
+    CALL sp_next_doc_no('PC',v_serial);
+    INSERT INTO production_cartons(serial,job_id,batch_id,printed_ref,metres,weight_kg,actor_id)
+      VALUES(v_serial,p_job,v_batch,p_printed,p_metres,p_weight,p_actor);
+  ELSE
+    SET v_serial=p_void;
+    UPDATE production_cartons SET void_by=p_actor,void_reason=TRIM(p_reason),void_at=NOW(3)
+      WHERE job_id=p_job AND serial=p_void AND void_at IS NULL AND CHAR_LENGTH(TRIM(p_reason))>0;
+    IF ROW_COUNT()=0 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Select a current carton and give a correction reason.'; END IF;
+  END IF;
+  IF v_order IS NOT NULL THEN
+    INSERT INTO order_events(order_id,actor_id,action,detail) VALUES(v_order,p_actor,
+      IF(p_void IS NULL,'Carton recorded','Carton voided'),CONCAT(v_no,' / ',v_serial,' / ',
+      IF(p_void IS NULL,CONCAT(p_metres,' m / ',p_weight,' kg'),p_reason)));
+  END IF;
+  COMMIT;
+  SELECT v_serial AS serial;
+END $$
+DELIMITER ;

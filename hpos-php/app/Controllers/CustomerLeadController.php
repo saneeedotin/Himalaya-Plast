@@ -41,6 +41,13 @@ final class CustomerLeadController extends Controller
         }, 'customer_leads/form', ['title' => 'New lead', 'lead' => null, 'row' => $row]);
     }
 
+    public function destroy(array $p): void
+    {
+        Db::call('sp_customer_lead_delete', [$this->uid(),$p['id']]);
+        Flash::success('Customer lead deleted.');
+        redirect('/customer-leads');
+    }
+
     public function edit(array $p): void
     {
         $lead = $this->load($p['id']);

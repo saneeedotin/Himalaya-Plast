@@ -5,7 +5,7 @@
 </div>
 <div class="card flush">
 <table class="table">
-  <thead><tr><th>Name</th><th>GSTIN</th><th>Email</th><th>Phone</th><th>Status</th></tr></thead>
+  <thead><tr><th>Name</th><th>GSTIN</th><th>Email</th><th>Phone</th><th>Status</th><th class="row-tools">Actions</th></tr></thead>
   <tbody>
   <?php foreach ($suppliers as $s): ?>
     <tr>
@@ -14,9 +14,10 @@
       <td><?= e($s['email']) ?></td>
       <td><?= e($s['phone']) ?></td>
       <td><?= $s['status'] === 'ACTIVE' ? pill('Active', 'ok') : pill('Inactive', 'neutral') ?></td>
+      <td class="row-tools"><?= row_actions('/suppliers/' . $s['id'], 'Suppliers', $s['name']) ?></td>
     </tr>
   <?php endforeach; ?>
-  <?php if (!$suppliers): ?><tr><td colspan="5" class="muted">No suppliers yet.</td></tr><?php endif; ?>
+  <?php if (!$suppliers): ?><tr><td colspan="6" class="muted">No suppliers yet.</td></tr><?php endif; ?>
   </tbody>
 </table>
 </div>

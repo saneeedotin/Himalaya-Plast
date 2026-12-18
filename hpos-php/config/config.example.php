@@ -18,5 +18,5 @@ return [
     'debug' => false,
 
     // true enables the /setup server-check page. Turn off after go-live.
-    'setup_enabled' => true,
+    'setup_enabled' => false,
 ];

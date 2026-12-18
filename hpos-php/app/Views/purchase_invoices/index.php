@@ -15,7 +15,7 @@ $statuses = App\Controllers\InvoiceController::STATUSES; ?>
 </nav>
 <div class="card flush">
 <table class="table">
-  <thead><tr><th>Bill</th><th>Supplier</th><th>Date</th><th>Due</th><th>Status</th><th class="num">Total</th><th class="num">Outstanding</th></tr></thead>
+  <thead><tr><th>Bill</th><th>Supplier</th><th>Date</th><th>Due</th><th>Status</th><th class="num">Total</th><th class="num">Outstanding</th><th class="row-tools">Actions</th></tr></thead>
   <tbody>
   <?php foreach ($invoices as $i): ?>
     <tr>
@@ -26,9 +26,10 @@ $statuses = App\Controllers\InvoiceController::STATUSES; ?>
       <td><?= status_pill($i['status']) ?></td>
       <td class="num"><?= e(fmt_num($i['total_amount'])) ?></td>
       <td class="num"><?= e(fmt_num($i['outstanding'])) ?></td>
+      <td class="row-tools"><?= row_actions('/purchase-invoices/' . $i['id'], 'Accounts', $i['invoice_number'], false, false, extra:can('Accounts','delete') && in_array($i['status'],['DRAFT','UNPAID'],true) ? action_form('/purchase-invoices/' . $i['id'] . '/cancel','Cancel bill','Cancel this bill?', 'btn row-delete') : '') ?></td>
     </tr>
   <?php endforeach; ?>
-  <?php if (!$invoices): ?><tr><td colspan="7" class="muted">No supplier bills.</td></tr><?php endif; ?>
+  <?php if (!$invoices): ?><tr><td colspan="8" class="muted">No supplier bills.</td></tr><?php endif; ?>
   </tbody>
 </table>
 </div>

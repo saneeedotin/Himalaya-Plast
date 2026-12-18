@@ -16,6 +16,13 @@ final class LeadController extends Controller
         $this->render('leads/index', ['title' => 'Supplier leads', 'leads' => Db::rows('sp_supplier_lead_list', [$this->uid()])]);
     }
 
+    public function destroy(array $p): void
+    {
+        Db::call('sp_supplier_lead_delete', [$this->uid(),$p['id']]);
+        Flash::success('Supplier lead deleted.');
+        redirect('/leads');
+    }
+
     public function create(): void
     {
         $this->render('leads/form', ['title' => 'New lead', 'lead' => null, 'row' => ['status' => 'NEW']]);

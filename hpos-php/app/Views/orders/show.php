@@ -11,22 +11,23 @@ $started = (float) $order['produced_qty'] > 0; ?>
   <h1><?= e($order['order_number']) ?> <?= status_pill($order['status']) ?><?= (int) $order['is_overdue'] === 1 ? ' ' . pill('Overdue', 'fail') : '' ?></h1>
   <div class="head-actions">
     <?php if ($editable && $canUpdate): ?><a class="btn" href="<?= e(url("/orders/$id/edit")) ?>">Edit</a><?php endif; ?>
-    <?php if (in_array($order['status'], ['DRAFT', 'PROFORMA_SENT', 'CANCELLED'], true) && can('SalesOrders', 'delete')): ?>
+    <?php if (!$po['revision'] && in_array($order['status'], ['DRAFT', 'PROFORMA_SENT', 'CANCELLED'], true) && can('SalesOrders', 'delete')): ?>
       <?= action_form("/orders/$id/delete", 'Delete', 'Delete this order?', 'btn btn-danger') ?>
     <?php endif; ?>
     <a class="btn" href="<?= e(url('/orders')) ?>">All orders</a>
   </div>
 </div>
 
+<?php require __DIR__ . '/journey.php'; ?>
 <section class="card">
   <dl class="facts">
     <div><dt>Customer</dt><dd><?php if ($order['customer_id']): ?><a href="<?= e(url('/customers/' . $order['customer_id'])) ?>"><?= e($order['customer_name']) ?></a><?php else: ?><?= e($order['customer_name']) ?><?php endif; ?></dd></div>
     <div><dt>GSTIN</dt><dd><?= e($order['customer_gstin'] ?: '-') ?></dd></div>
     <div><dt>Order date</dt><dd><?= e(fmt_dt($order['transaction_date'])) ?></dd></div>
     <div><dt>Delivery by</dt><dd><?= e(substr((string) $order['delivery_date'], 0, 10)) ?></dd></div>
-    <div><dt>Approved by</dt><dd><?= e(App\Controllers\OrderController::APPROVAL[$order['approval_method']] ?? $order['approval_method']) ?></dd></div>
+    <div><dt>Customer channel</dt><dd><?= e(App\Controllers\OrderController::APPROVAL[$order['approval_method']] ?? $order['approval_method']) ?></dd></div>
     <div><dt>Total</dt><dd><?= e(fmt_num($order['total_amount'])) ?></dd></div>
-    <?php if ($order['confirmed_at']): ?><div><dt>Confirmed</dt><dd><?= e(fmt_dt($order['confirmed_at'])) ?> by <?= e($order['confirmed_by_name']) ?></dd></div><?php endif; ?>
+    <?php if ($order['confirmed_at']): ?><div><dt>Released</dt><dd><?= e(fmt_dt($order['confirmed_at'])) ?> by <?= e($order['confirmed_by_name']) ?></dd></div><?php endif; ?>
     <?php if ($order['proforma_ref']): ?><div><dt>Proforma</dt><dd><?= e($order['proforma_ref']) ?></dd></div><?php endif; ?>
   </dl>
   <?php if (!empty($projection)): $p = $projection; ?>
@@ -54,9 +55,12 @@ $started = (float) $order['produced_qty'] > 0; ?>
 </div>
 
 <h2>Raw material check</h2>
+<?php if ($hasDeficit && $editable): ?>
+  <p class="muted">There is not enough raw material to start production. You can still submit the PO for approval.</p>
+<?php endif; ?>
 <?php if ($missingBoms): ?>
   <div class="alert alert-error" role="alert">
-    <p>These products need a bill of materials with at least one ingredient before the order can be confirmed.</p>
+    <p>These products need a bill of materials with at least one ingredient before production can be released.</p>
     <ul>
       <?php foreach ($missingBoms as $line): ?>
         <li><?= e($line['code'] . ' ' . $line['name']) ?>
@@ -84,7 +88,7 @@ $started = (float) $order['produced_qty'] > 0; ?>
       <td class="num"><?= e(fmt_num($m['physical_stock'])) ?></td>
       <td class="num"><?= e(fmt_num($m['reserved_stock'])) ?></td>
       <td class="num"><?= e(fmt_num($m['available_stock'])) ?></td>
-      <td class="num"><?= (float) $m['deficit_qty'] > 0 ? e(fmt_num($m['deficit_qty'], 0)) : '' ?></td>
+      <td class="num"><?= (float) $m['deficit_qty'] > 0 ? e(trim_zeros(fmt_num($m['deficit_qty'], 3))) : '' ?></td>
       <td><?= status_pill($m['status']) ?><?php if ($m['status'] === 'DEFICIT' && isset($incoming[$m['rm_item_id']])): $in = $incoming[$m['rm_item_id']]; ?>
         <br><span class="muted"><?= e(fmt_num($in['incoming_qty'], 0)) ?> on order<?= $in['po_number'] ? ' (' . e($in['po_number']) . ')' : '' ?><?= (float) $in['incoming_qty'] >= (float) $m['deficit_qty'] ? ': covers the shortage once received' : '' ?></span>
       <?php endif; ?></td>
@@ -95,41 +99,7 @@ $started = (float) $order['produced_qty'] > 0; ?>
 </div>
 <?php endif; ?>
 
-<?php if ($editable && $canUpdate): ?>
-<h2>Confirm</h2>
-<section class="card">
-  <?php if ($missingBoms): ?>
-    <p class="muted">Resolve the recipes listed above to make confirmation available.</p>
-  <?php elseif ($hasDeficit): ?>
-    <div class="alert alert-error" role="alert">There is not enough raw material to confirm this order. Order what is missing first.</div>
-    <?php if (can('PurchaseOrders', 'create')): ?>
-      <?= action_form("/orders/$id/shortage-po", 'Create purchase order for the shortage', null, 'btn btn-primary') ?>
-    <?php endif; ?>
-  <?php else: ?>
-    <p class="muted">Confirming reserves the raw material and creates a work order for each finished-good line.</p>
-    <form method="post" action="<?= e(url("/orders/$id/confirm")) ?>" data-confirm="Confirm this order and reserve the materials?">
-      <?= App\Core\Csrf::field() ?>
-      <div class="grid-2">
-        <div><?= select_field('approval_method', 'Approved by', $order['approval_method'], App\Controllers\OrderController::APPROVAL) ?></div>
-        <div><?= field('notes', 'Note (optional)', '', ['maxlength' => 500]) ?></div>
-      </div>
-      <button class="btn btn-primary" type="submit">Confirm order</button>
-    </form>
-  <?php endif; ?>
-
-  <div class="form-actions">
-    <?php if ($order['status'] === 'DRAFT'): ?>
-      <form method="post" action="<?= e(url("/orders/$id/status")) ?>" class="inline-form">
-        <?= App\Core\Csrf::field() ?><input type="hidden" name="status" value="PROFORMA_SENT">
-        <?= field('proforma_ref', 'Proforma reference', '', ['maxlength' => 80]) ?>
-        <button class="btn" type="submit">Mark proforma sent</button>
-      </form>
-    <?php endif; ?>
-  </div>
-</section>
-<?php endif; ?>
-
-<?php if ($canUpdate && !$started && in_array($order['status'], ['DRAFT', 'PROFORMA_SENT', 'CONFIRMED'], true)): ?>
+<?php if ($canUpdate && !$jobCards && !$deliveries && !$started && in_array($order['status'], ['DRAFT', 'PROFORMA_SENT', 'PO_APPROVED', 'PLANNED', 'CONFIRMED'], true)): ?>
   <div class="form-actions">
     <form method="post" action="<?= e(url("/orders/$id/status")) ?>" class="inline" data-confirm="Cancel this order? Reserved material is released.">
       <?= App\Core\Csrf::field() ?><input type="hidden" name="status" value="CANCELLED">
@@ -157,10 +127,13 @@ $started = (float) $order['produced_qty'] > 0; ?>
 <h2>Job cards</h2>
 <div class="card flush">
 <table class="table">
-  <thead><tr><th>Line</th><th>Status</th><th>Operator</th><th>Die</th><th>Started</th><th class="num">Good</th><th class="num">Scrap</th></tr></thead>
+  <thead><tr><th>Line</th><th>Status</th><th>Operator</th><th>Die</th><th>Started</th><th class="num">Good</th><th class="num">Scrap</th><th>Cartons</th><th>Actions</th></tr></thead>
   <tbody>
   <?php foreach ($jobCards as $j): ?>
-    <tr><td><?= e($j['workstation_code']) ?></td><td><?= status_pill($j['status']) ?></td><td><?= e($j['operator_name']) ?></td><td><?= e($j['die_code']) ?></td><td><?= e(fmt_dt($j['started_at'])) ?></td><td class="num"><?= e(fmt_num($j['good_qty'], 3)) ?></td><td class="num"><?= e(fmt_num($j['scrap_qty'], 3)) ?></td></tr>
+    <tr><td><?= e($j['workstation_code']) ?></td><td><?= status_pill($j['status']) ?></td><td><?= e($j['operator_name']) ?></td><td><?= e($j['die_code']) ?></td><td><?= e(fmt_dt($j['started_at'])) ?></td><td class="num"><?= e(fmt_num($j['good_qty'], 3)) ?></td><td class="num"><?= e(fmt_num($j['scrap_qty'], 3)) ?></td>
+      <td><?= (int)$j['cartons'] ?> · <?= e(trim_zeros($j['boxed'])) ?> m</td>
+      <td><?php if (can('Production')): ?><a class="btn" href="<?= e(url('/job-cards/'.$j['job_card_id'].'/run')) ?>">Production run</a><?php endif; ?></td>
+    </tr>
   <?php endforeach; ?>
   </tbody>
 </table>
@@ -182,7 +155,7 @@ $started = (float) $order['produced_qty'] > 0; ?>
 <?php endif; ?>
 
 <?php if (can('Dispatch', 'create') && in_array($order['status'], ['IN_PRODUCTION', 'READY_TO_DISPATCH', 'DISPATCH_PREP', 'CONFIRMED', 'APPROVED'], true)): ?>
-  <p><a class="btn" href="<?= e(url('/dispatch/new?order=' . $id)) ?>">Pack this order</a></p>
+  <p><a class="btn" href="<?= e(url('/packing/' . $id)) ?>">Pack this order</a></p>
 <?php endif; ?>
 <?php if ($deliveries || $cartons): ?>
 <h2>Dispatch</h2>
@@ -210,14 +183,14 @@ $started = (float) $order['produced_qty'] > 0; ?>
 <?php endif; ?>
 <?php endif; ?>
 
-<?php if ($qc): ?>
+<?php if ($qc && can('QC', 'read')): ?>
 <h2>Quality reports</h2>
 <div class="card flush">
 <table class="table">
   <thead><tr><th>Report</th><th>Batch</th><th>Result</th><th>Inspector</th><th>When</th></tr></thead>
   <tbody>
   <?php foreach ($qc as $q): ?>
-    <tr><td><?= e($q['report_number']) ?></td><td><?= e($q['batch_number']) ?></td><td><?= status_pill($q['status']) ?></td><td><?= e($q['inspector_name']) ?></td><td><?= e(fmt_dt($q['inspected_at'])) ?></td></tr>
+    <tr><td><a href="<?= e(url('/quality/'.$q['id'])) ?>"><?= e($q['report_number']) ?></a></td><td><?= e($q['batch_number']) ?></td><td><?= qc_badge($q['status']) ?></td><td><?= e($q['inspector_name']) ?></td><td><?= e(fmt_dt($q['inspected_at'])) ?></td></tr>
   <?php endforeach; ?>
   </tbody>
 </table>
@@ -237,3 +210,19 @@ $started = (float) $order['produced_qty'] > 0; ?>
 </table>
 </div>
 <?php endif; ?>
+
+<h2 id="order-history">Order history</h2>
+<section class="card">
+  <ol class="order-history">
+    <?php foreach ($events as $event):
+      $label = ['CREATED'=>'Draft created','EDITED'=>'Draft edited','PROFORMA_SENT'=>'Quotation recorded',
+        'SUBMIT'=>'PO submitted','APPROVE'=>'PO approved','REJECT'=>'PO rejected','RETURN'=>'Returned to Sales','REOPEN'=>'Approval withdrawn',
+        'PLAN'=>'Production planned','RELEASED'=>'Released to production','CANCELLED'=>'Order cancelled'][$event['action']] ?? $event['action']; ?>
+      <li><strong><?= e($label) ?></strong><span><?= e($event['detail']) ?></span>
+        <small><?= $event['name'] ? e($event['name']) . ' · ' : '' ?><?= e(fmt_dt($event['created_at'])) ?></small></li>
+    <?php endforeach; ?>
+    <?php if (!in_array('CREATED',array_column($events,'action'),true)): ?>
+      <li>Existing order · Earlier decisions were not recorded<small><?= e(fmt_dt($order['transaction_date'])) ?></small></li>
+    <?php endif; ?>
+  </ol>
+</section>

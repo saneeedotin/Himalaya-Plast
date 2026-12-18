@@ -17,7 +17,7 @@ $tiers = App\Controllers\StockController::TIERS; ?>
 </nav>
 <div class="card flush">
 <table class="table">
-  <thead><tr><th>Item</th><th>Category</th><th>Unit</th><th class="num">In stock</th><th class="num">At machines</th><th class="num">Reserved</th><th class="num">Available</th><th class="num">Minimum</th><th></th><th>Last movement</th></tr></thead>
+  <thead><tr><th>Item</th><th>Category</th><th>Unit</th><th class="num">In stock</th><th class="num">At machines</th><th class="num">Reserved</th><th class="num">Available</th><th class="num">Minimum</th><th></th><th>Last movement</th><th class="row-tools">Actions</th></tr></thead>
   <tbody>
   <?php foreach ($rows as $r): ?>
     <tr>
@@ -31,9 +31,10 @@ $tiers = App\Controllers\StockController::TIERS; ?>
       <td class="num"><?= (float) $r['min_stock_level'] > 0 ? e(fmt_num($r['min_stock_level'], 3)) : '' ?></td>
       <td><?= (int) $r['reorder_alert'] === 1 ? pill('Reorder', 'warn') : '' ?></td>
       <td><?= e(fmt_dt($r['last_movement'])) ?></td>
+      <td class="row-tools"><?php if (can('Items','read')): ?><?= row_actions('/items/' . $r['item_id'], 'Items', $r['code'], true, false) ?><?php else: ?><a class="btn" href="<?= e(url('/stock/ledger?item=' . $r['item_id'])) ?>">Ledger</a><?php endif; ?></td>
     </tr>
   <?php endforeach; ?>
-  <?php if (!$rows): ?><tr><td colspan="10" class="muted">No items match.</td></tr><?php endif; ?>
+  <?php if (!$rows): ?><tr><td colspan="11" class="muted">No items match.</td></tr><?php endif; ?>
   </tbody>
 </table>
 </div>

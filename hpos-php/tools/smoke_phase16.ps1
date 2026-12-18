@@ -11,7 +11,7 @@ Start-Dev
 try {
   $tag = -join ((65..90) | Get-Random -Count 5 | ForEach-Object { [char]$_ }); $t = $tag.ToLower()
   $today = (Get-Date).ToString('yyyy-MM-dd')
-  $c = Get-Content "$root\config\dev-admin.txt"
+  $c = $creds
   $a = Sign-In $c[0] $c[1]; $s = $a.Session
   Ok 'admin login' ($a.Response.StatusCode -eq 303)
   foreach ($p in '/quality/setup', '/quality/machines', '/quality/sheets') { $r = Get-Page $s $p; Ok "GET $p" ($r.StatusCode -eq 200 -and $r.Content -notmatch 'Something went wrong') "$($r.StatusCode)" }
@@ -34,6 +34,7 @@ try {
   $future = (Get-Date).AddDays(10).ToString('yyyy-MM-dd')
   $r = Post $s '/orders/new' '/orders' @(@('customer_id', $cust), @('delivery_date', $future), @('approval_method', 'EMAIL'), @('notes', ''), @('item_id[]', $ids.fg), @('qty[]', '100'), @('rate[]', '40'))
   $A = Id $r.Location
+  Submit-PlannedOrder $s $A
   Post $s "/orders/$A" "/orders/$A/confirm" @(, @('approval_method', 'EMAIL')) | Out-Null
   $orderNo = [regex]::Match((Get-Page $s "/orders/$A").Content, 'SO-\d{4}-\d{5}').Value
   $woId = ([regex]::Matches((Get-Page $s '/work-orders').Content, "(?s)/work-orders/([0-9a-f-]{36})`"[^<]*</a></td>(?:(?!</tr>).)*$orderNo"))[0].Groups[1].Value
@@ -70,18 +71,18 @@ try {
   Ok 'item: limits on the new field are saved' ((Get-Page $s "/items/$($ids.fg)").Content -match 'value="1.5"')
 
   # a sheet with the new field on it
-  $r = Post $s '/quality/sheets/new' '/quality/sheets' @(@('job_card_id', $jc), @('mfg_date', $today))
+  $r = Post $s '/quality/sheets/new' '/quality/sheets' @(@('job_card_id', $jc), @('mfg_date', $today), @('first','1'), @('metres','900'), @('supervisor','Shift Lead'))
   Ok 'sheet: started from the machine board link' ($r.StatusCode -eq 303); $sh = Id $r.Location
   $r = Get-Page $s "/quality/sheets/$sh"
   Ok 'sheet: the entry form has the new number and the new choice' ($r.Content -match "name=`"v\[T$tag\]`"" -and $r.Content -match "name=`"v\[CH$tag\]`"" -and $r.Content -match 'Scratched' -and $r.Content -match "Thickness $tag")
   Ok 'sheet: the machine shows on the header' ($r.Content -match "WS$tag")
-  Post $s "/quality/sheets/$sh" "/quality/sheets/$sh/rows" @(@("v[T$tag]", '2.0'), @("v[CH$tag]", 'GOOD')) | Out-Null
+  Post $s "/quality/sheets/$sh" "/quality/sheets/$sh/rows" @(@('serial','1'), @('supervisor','Shift Lead'), @("v[T$tag]", '2.0'), @("v[CH$tag]", 'GOOD')) | Out-Null
   $r = Get-Page $s "/quality/sheets/$sh"
-  Ok 'reading: a thickness inside the limits is not flagged' ($r.Content -match 'L-01' -and $r.Content -notmatch 'class="num out"' -and $r.Content -notmatch 'is outside the limits')
-  Post $s "/quality/sheets/$sh" "/quality/sheets/$sh/rows" @(@("v[T$tag]", '1.2'), @("v[CH$tag]", 'SCRATCH')) | Out-Null
+  Ok 'reading: a thickness inside the limits is not flagged' ($r.Content -match 'R-01' -and $r.Content -notmatch 'class="out"' -and $r.Content -notmatch 'is outside the limits')
+  Post $s "/quality/sheets/$sh" "/quality/sheets/$sh/rows" @(@('serial','2'), @('supervisor','Shift Lead'), @("v[T$tag]", '1.2'), @("v[CH$tag]", 'SCRATCH')) | Out-Null
   $r = Get-Page $s "/quality/sheets/$sh"
-  Ok 'reading: a thin gasket and a scratched look are flagged' ($r.Content -match 'L-02' -and ([regex]::Matches($r.Content, 'class="num out"')).Count -eq 1 -and ([regex]::Matches($r.Content, 'class=" out"')).Count -eq 1 -and $r.Content -match '1 reading is outside the limits')
-  Post $s "/quality/sheets/$sh" "/quality/sheets/$sh/rows" @(@("v[CH$tag]", 'DENTED')) | Out-Null
+  Ok 'reading: a thin gasket and a scratched look are flagged' ($r.Content -match 'R-02' -and ([regex]::Matches($r.Content, 'class="out"')).Count -eq 2 -and $r.Content -match '1 reading is outside the limits')
+  Post $s "/quality/sheets/$sh" "/quality/sheets/$sh/rows" @(@('serial','3'), @('supervisor','Shift Lead'), @("v[CH$tag]", 'DENTED')) | Out-Null
   Ok 'reading: a choice that is not in the list is refused' ((Flash-Of (Get-Page $s "/quality/sheets/$sh").Content) -match 'listed choices')
 
   # renaming the words on the sheet
@@ -95,12 +96,6 @@ try {
   $d = Download $s "/quality/sheets/$sh/csv"
   $csv = [Text.Encoding]::UTF8.GetString($d.Bytes).Replace('"', '')
   Ok 'CSV: the new word, the new column and the readings follow the setup' ($d.StatusCode -eq 200 -and $csv -match "MOULD $($tag.ToUpper())" -and $csv -match "THICKNESS $($tag.ToUpper()) \(MM\)" -and $csv -match 'Scratched')
-  $r = Get-Page $s '/quality/sheets/new'
-  Ok 'new sheet: the spare header field that was switched on is asked for' ($r.Content -match 'name="x1"' -and $r.Content -match "Operator $tag")
-  # put the words back
-  Post $s '/quality/setup' '/quality/setup/labels' @(@('label[DIE_NO]', 'Die no.'), @('visible[DIE_NO]', '1'), @('label[X1]', 'Extra 1')) | Out-Null
-  Ok 'setup: the words are put back and the spare field is hidden again' ((Get-Page $s '/quality/sheets/new').Content -notmatch 'name="x1"')
-
   # the machine board with a sheet, and the sheets filtered by machine
   $r = Get-Page $s '/quality/machines'
   $row = ([regex]::Matches($r.Content, '(?s)<tr>(?:(?!</tr>).)*WS' + $tag + '(?:(?!</tr>).)*</tr>'))[0].Value
@@ -123,8 +118,14 @@ try {
   $r = Get-Page $s "/quality/sheets/$sh"
   Ok 'setup: a field switched off stays on the sheet that has readings for it' ($r.Content -match "Off T$tag" -and $r.Content -notmatch "name=`"v\[T$tag\]`"")
   Post $s "/quality/sheets/$sh" "/quality/sheets/$sh/close" @() | Out-Null
-  $r = Post $s '/quality/sheets/new' '/quality/sheets' @(@('job_card_id', $jc), @('mfg_date', $today)); $sh2 = Id $r.Location
-  Ok 'a new sheet no longer has the field that was switched off' ((Get-Page $s "/quality/sheets/$sh2").Content -notmatch "Off T$tag")
+  $r = Get-Page $s "/quality/sheets/new?job_card=$jc"
+  Ok 'new sheet: the spare header field that was switched on is asked for' ($r.Content -match 'name="x1"' -and $r.Content -match "Operator $tag")
+  # put the words back
+  Post $s '/quality/setup' '/quality/setup/labels' @(@('label[DIE_NO]', 'Die no.'), @('visible[DIE_NO]', '1'), @('label[X1]', 'Extra 1')) | Out-Null
+  Ok 'setup: the words are put back and the spare field is hidden again' ((Get-Page $s "/quality/sheets/new?job_card=$jc").Content -notmatch 'name="x1"')
+
+  $r = Post $s '/quality/sheets/new' '/quality/sheets' @(@('job_card_id', $jc), @('mfg_date', $today), @('first','3'), @('metres','900'), @('supervisor','Shift Lead')); $sh2 = Id $r.Location
+  Ok 'a new sheet no longer has the field that was switched off' ($r.StatusCode -eq 303 -and $sh2 -and (Get-Page $s "/quality/sheets/$sh2").Content -notmatch "Off T$tag")
 
   # roles
   $page = (Get-Page $s '/users/new').Content

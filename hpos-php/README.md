@@ -42,9 +42,7 @@ Sign in at http://127.0.0.1:8080/login.
     pwsh tools/run_all_tests.ps1
     pwsh tools/run_all_tests.ps1 -ConfigPath C:\path\app-user-config.php    # run as the EXECUTE-only account
 
-That runs PHP syntax, the route audit, the server check, the stored-procedure scenario test and the seven
-HTTP smoke tests (`tools/smoke_phase1.ps1` to `smoke_phase7.ps1`, 457 checks). The smoke tests sign in as the
-administrator from `config/dev-admin.txt` (line 1 email, line 2 password; git-ignored) and need PHP on PATH and PowerShell 7.
+The runner checks syntax, routes, help pages, server configuration, CSV exports, Web Push, ten database suites and 17 HTTP suites. With `-ConfigPath` it skips direct database suites. Use disposable test data. Set `HPOS_CONFIG` to a test config and `HPOS_TEST_LOGIN` to a private two-line file containing the test administrator's email and password. The default credential path is `config/dev-admin.txt`. Set `HPOS_TEST_PORT` if port 8099 is busy. Run `python -B tools/po_reader_test.py` separately for PO parsing.
 
 ## Phases
 

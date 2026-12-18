@@ -6,11 +6,12 @@ namespace App\Controllers;
 use App\Core\AppError;
 use App\Core\Db;
 use App\Core\Flash;
+use App\Core\PoReader;
 
 /** Sales cockpit: orders, the material check, the confirm gate, shortage purchase orders. */
 final class OrderController extends Controller
 {
-    public const APPROVAL = ['WHATSAPP' => 'WhatsApp', 'EMAIL' => 'Email', 'PHONE' => 'Phone', 'VERBAL' => 'Verbal'];
+    public const APPROVAL = ['WHATSAPP' => 'WhatsApp', 'EMAIL' => 'Email', 'PHONE' => 'Phone', 'VERBAL' => 'Verbal', 'DOCUMENT' => 'Customer PO'];
 
     /** Statuses an order can be edited or deleted in. */
     private const OPEN = ['DRAFT', 'PROFORMA_SENT'];
@@ -18,7 +19,7 @@ final class OrderController extends Controller
     public function index(): void
     {
         $status = (string) ($_GET['status'] ?? '');
-        $statuses = ['DRAFT', 'PROFORMA_SENT', 'CONFIRMED', 'IN_PRODUCTION', 'READY_TO_DISPATCH', 'DISPATCH_PREP', 'DISPATCHED', 'COMPLETED', 'CANCELLED'];
+        $statuses = ['DRAFT', 'PROFORMA_SENT', 'PENDING_APPROVAL', 'PO_APPROVED', 'PLANNED', 'CONFIRMED', 'IN_PRODUCTION', 'READY_TO_DISPATCH', 'DISPATCH_PREP', 'DISPATCHED', 'COMPLETED', 'CANCELLED'];
         $status = in_array($status, $statuses, true) ? $status : null;
         $this->render('orders/index', [
             'title'    => 'Sales orders',
@@ -28,23 +29,100 @@ final class OrderController extends Controller
         ]);
     }
 
+    public function upload(): void
+    {
+        $this->render('orders/upload', ['title'=>'Upload customer PO', 'orderId'=>$this->idParam('order'),
+            'quoteId'=>$this->idParam('quote'), 'revision'=>(int) ($_GET['v'] ?? 0)]);
+    }
+
+    public function readPo(): void
+    {
+        $file = PoReader::upload($_FILES['document'] ?? []);
+        $saved = Db::row('sp_customer_po_file_add', [$this->uid(), ...$file]);
+        if ($saved['order_id']) {
+            Flash::success('This file is already linked. Opened the existing order.');
+            redirect('/orders/' . $saved['order_id']);
+        }
+        $quote = $this->str('quote_id');
+        if (preg_match('/^[a-f0-9-]{36}$/i', $quote)) {
+            redirect('/quotations/' . $quote . '?v=' . (int)$this->str('revision') . '&file=' . $saved['id']);
+        }
+        $order = $this->str('order_id');
+        if (preg_match('/^[a-f0-9-]{36}$/i', $order)) {
+            redirect('/orders/' . $order . '?file=' . $saved['id']);
+        }
+        redirect('/orders/new?file=' . $saved['id']);
+    }
+
+    public function original(array $p): void
+    {
+        $file = $this->must(Db::row('sp_customer_po_file_get', [$this->uid(), $p['id'], 1]));
+        header('Content-Type: ' . $file['mime']);
+        header("Content-Disposition: attachment; filename*=UTF-8''" . rawurlencode($file['original_name']));
+        header('Cache-Control: private, no-store');
+        echo $file['content'];
+    }
+
+    private function document(string $id): array
+    {
+        $doc = $this->must(Db::row('sp_customer_po_file_get', [$this->uid(), $id, 0]));
+        $doc['data'] = json_decode($doc['extracted'], true, 512, JSON_THROW_ON_ERROR);
+        return $doc;
+    }
+
     public function create(): void
     {
-        $this->render('orders/form', $this->formData(null, ['approval_method' => 'WHATSAPP'], [], ['title' => 'New order']));
+        $fileId = $this->idParam('file');
+        if (!$fileId) {
+            $this->render('orders/form', $this->formData(null, ['approval_method' => 'WHATSAPP'], [], ['title' => 'New order']));
+            return;
+        }
+        $doc = $this->document($fileId);
+        if ($doc['order_id']) {
+            redirect('/orders/' . $doc['order_id']);
+        }
+        $data = $doc['data'];
+        $matches = array_filter(Db::rows('sp_customer_list', [$this->uid()]),
+            static fn($c) => in_array($c['gstin'], $data['gstins'] ?? [], true));
+        $row = [
+            'customer_id'=>count($matches) === 1 ? reset($matches)['id'] : '',
+            'delivery_date'=>$data['delivery'] ?? '', 'po_date'=>$data['date'] ?? '',
+            'reference'=>$data['number'] ?? '', 'approval_method'=>'DOCUMENT',
+            'notes'=>implode("\n", array_filter([$data['terms'] ?? '', ...($data['schedule'] ?? [])])),
+        ];
+        $items = array_column(Db::rows('sp_item_list', [$this->uid(), 'FINISHED_GOODS']), 'id', 'code');
+        $lines = [];
+        foreach ($data['lines'] ?? [] as $line) {
+            $lines[] = ['item_id'=>$items[$line['code']] ?? '', 'qty'=>$line['qty'], 'rate'=>trim_zeros($line['rate'])];
+        }
+        $quotes = array_filter(Db::rows('sp_pipeline_list', [$this->uid()]), static fn($q) =>
+            $q['stage'] === 'SENT' && (!$row['customer_id'] || $q['customer_id'] === $row['customer_id']));
+        $this->render('orders/form', $this->formData(null, $row, $lines, ['title'=>'Review customer PO', 'doc'=>$doc, 'quotes'=>$quotes]));
     }
 
     public function store(): void
     {
         [$row, $lines] = $this->readForm();
-        $this->saving(function () use ($row, $lines) {
+        $doc = $this->str('file_id') ? $this->document($this->str('file_id')) : null;
+        $this->saving(function () use ($row, $lines, $doc) {
             $customer = $this->customer($row['customer_id']);
+            $items = $this->itemLines($lines);
+            if ($doc) {
+                if ($doc['order_id']) {
+                    redirect('/orders/' . $doc['order_id']);
+                }
+                if (!$this->str('verified') || !$row['reference'] || !$this->dt('po_date')) {
+                    throw new AppError('Verify the document and supply its reference and date.');
+                }
+                $items = ['po'=>['file'=>$doc['id'],'number'=>$row['reference'],'date'=>$row['po_date']], 'lines'=>$items];
+            }
             $id = (string) Db::callOut('sp_sales_order_create', [
                 $this->uid(), $customer['id'], $customer['name'], $customer['gstin'], $this->deliveryDate($row), $row['approval_method'],
-                $row['notes'] ?: null, json_encode($this->itemLines($lines)),
+                $row['notes'] ?: null, json_encode($items),
             ])[0];
-            Flash::success('Order created. Check the materials, then confirm it.');
+            Flash::success($doc ? 'PO submitted for owner approval.' : 'Draft saved. Record a quotation or submit the customer PO for approval.');
             redirect('/orders/' . $id);
-        }, 'orders/form', $this->formData(null, $row, $lines, ['title' => 'New order']));
+        }, 'orders/form', $this->formData(null, $row, $lines, ['title' => 'New order', 'doc'=>$doc]));
     }
 
     public function show(array $p): void
@@ -59,7 +137,25 @@ final class OrderController extends Controller
                 $incoming[$i['item_id']] = $i;
             }
         }
+        $journey = Db::call('sp_order_journey', [$this->uid(), $p['id']]);
+        $pendingFile = can('SalesOrders', 'update') && in_array($order['status'], self::OPEN, true)
+            ? $this->idParam('file') : '';
+        $fileId = $pendingFile ?: $journey[0][0]['file_id'];
+        $doc = $fileId ? $this->document($fileId) : null;
+        if ($doc && $doc['order_id'] && $doc['order_id'] !== $order['id']) {
+            redirect('/orders/' . $doc['order_id']);
+        }
+        [$source, $quotedLines] = Db::call('sp_order_quote', [$this->uid(), $p['id']]);
+        [$schedule,$slots,$purchases] = Db::call('sp_order_schedule', [$this->uid(),$p['id']]);
         $this->render('orders/show', [
+            'schedule'=>$schedule[0] ?? null, 'slots'=>$slots, 'purchases'=>$purchases,
+            'po' => $journey[0][0],
+            'sourceQuote' => $source[0] ?? null,
+            'quotedLines' => $quotedLines,
+            'quoteWarnings' => $doc && $source ? PoReader::compare($doc['data'], $source[0], $quotedLines) : [],
+            'doc' => $doc,
+            'pendingFile' => $pendingFile,
+            'events' => $journey[1],
             'incoming'     => $incoming,
             'projection'   => Db::row('sp_order_projection', [$this->uid(), $p['id']]),
             'title'        => $order['order_number'],
@@ -73,7 +169,7 @@ final class OrderController extends Controller
             'deliveries'   => $sets[6] ?? [],
             'cartons'      => $sets[7] ?? [],
             'qc'           => $sets[8] ?? [],
-            'invoices'     => $sets[9] ?? [],
+            'invoices'     => can('Accounts', 'read') ? ($sets[9] ?? []) : [],
             'editable'     => in_array($order['status'], self::OPEN, true),
         ]);
     }
@@ -83,7 +179,7 @@ final class OrderController extends Controller
         $sets = Db::call('sp_order_detail', [$this->uid(), $p['id']]);
         $order = $this->must($sets[0][0] ?? null);
         if (!in_array($order['status'], self::OPEN, true)) {
-            throw new AppError('Confirmed orders cannot be edited (stock is already reserved).');
+            throw new AppError('Submitted orders cannot be edited. Return the PO for correction first.');
         }
         $row = [
             'customer_id'     => $order['customer_id'],
@@ -117,15 +213,37 @@ final class OrderController extends Controller
         redirect('/orders');
     }
 
-    /** The hard gate: the database refuses unless 100% of the raw material is available. */
+    public function step(array $p): void
+    {
+        $step = $this->str('step');
+        $messages = [
+            'SUBMIT' => 'PO sent for owner approval.', 'APPROVE' => 'PO approved. Ready for production planning.',
+            'RETURN' => 'Returned to Sales for correction.', 'REJECT' => 'PO rejected. The history is retained.',
+            'REOPEN' => 'Approval withdrawn for correction. Submit the updated PO for approval again.',
+            'PLAN' => 'Production plan saved. Review the material check before release.',
+        ];
+        if (!isset($messages[$step])) {
+            throw new AppError('Unknown order action.');
+        }
+        if ($step === 'SUBMIT' && $this->str('file_id') && !$this->str('verified')) {
+            throw new AppError('Check the PO against the existing order before submitting.');
+        }
+        Db::call('sp_order_step', [
+            $this->uid(), $p['id'], $step, $this->nul('reference'), $this->nul('po_date'),
+            $this->nul('file_id'), (int) $this->str('revision'), $this->nul('reason'),
+        ]);
+        Flash::success($messages[$step]);
+        if (in_array($step,['RETURN','REOPEN'],true) && $this->str('edit_after_return')) {
+            redirect('/orders/' . $p['id'] . '/edit');
+        }
+        redirect('/orders/' . $p['id']);
+    }
+
+    /** Only planned orders with sufficient material can be released. */
     public function confirm(array $p): void
     {
-        $method = $this->str('approval_method');
-        if (!isset(self::APPROVAL[$method])) {
-            throw new AppError('Choose how the customer approved the order.');
-        }
-        Db::call('sp_sales_order_confirm', [$this->uid(), $p['id'], $method, $this->nul('notes')]);
-        Flash::success('Order confirmed. Materials are reserved and work orders created.');
+        Db::call('sp_release_order', [$this->uid(), $p['id'], $this->nul('version')]);
+        Flash::success('Released to production. Materials are reserved and work orders created.');
         redirect('/orders/' . $p['id']);
     }
 
@@ -153,6 +271,8 @@ final class OrderController extends Controller
     {
         $row = [
             'customer_id'     => $this->str('customer_id'),
+            'po_date'         => $this->str('po_date'),
+            'reference'       => $this->str('reference'),
             'delivery_date'   => $this->str('delivery_date'),
             'approval_method' => $this->str('approval_method') ?: 'WHATSAPP',
             'notes'           => $this->str('notes'),

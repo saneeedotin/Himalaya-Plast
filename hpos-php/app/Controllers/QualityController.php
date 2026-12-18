@@ -10,33 +10,100 @@ use App\Core\Flash;
 /** Quality inspections against a batch. */
 final class QualityController extends Controller
 {
-    public const STATUSES = ['PASS' => 'Pass', 'REWORK' => 'Rework', 'REJECT' => 'Reject', 'SCRAP' => 'Scrap', 'PENDING' => 'Pending', 'DRAFT' => 'Draft'];
+    public const STATUSES = ['PASS' => 'Pass', 'REWORK' => 'Rework', 'REJECT' => 'Reject', 'SCRAP' => 'Scrap', 'PENDING' => 'On hold', 'DRAFT' => 'Draft'];
 
     public function index(): void
     {
         $status = (string) ($_GET['status'] ?? '');
         $status = isset(self::STATUSES[$status]) ? $status : null;
-        $this->render('quality/index', ['title' => 'Quality', 'reports' => Db::rows('sp_qc_list', [$this->uid(), $status]), 'status' => $status]);
+        $queue = Db::rows('sp_qc_queue', [$this->uid()]);
+        $this->render('quality/index', ['title' => 'Quality control', 'queue' => $queue,
+            'reports' => Db::rows('sp_qc_list', [$this->uid(), $status]), 'status' => $status]);
     }
 
     public function show(array $p): void
     {
-        $report = null;
-        foreach (Db::rows('sp_qc_list', [$this->uid(), null]) as $r) {
-            if ($r['id'] === $p['id']) {
-                $report = $r;
-                break;
+        $sets = Db::call('sp_qc_report', [$this->uid(), $p['id']]);
+        $report = $this->must($sets[0][0] ?? null);
+        $data = json_decode((string) $report['qc_data'], true);
+        if (!empty($sets[2])) $data = array_column($sets[2], 'reading', 'label');
+        $this->render('quality/show', ['title' => $report['report_number'], 'report' => $report,
+            'measurements' => json_decode((string)$report['measurements'],true) ?: [],
+            'reworks' => $sets[1] ?? [], 'readings' => self::readingRows(is_array($data) ? $data : [])]);
+    }
+
+    /** Older inspections used a free-form reading map, sometimes grouped by sample. */
+    private static function readingRows(array $values, string $prefix = ''): array
+    {
+        $rows = [];
+        foreach ($values as $key => $value) {
+            $name = preg_replace('/(?<=[a-z0-9])(?=[A-Z])/', ' ', str_replace('_', ' ', (string)$key));
+            $label = $prefix . (is_int($key) ? 'Sample ' . ($key + 1) :
+                (str_contains((string)$key, ' ') || strtoupper($name) === $name ? $name : ucfirst(strtolower($name))));
+            if (is_array($value)) {
+                array_push($rows, ...self::readingRows($value, $label . ' · '));
+            } else {
+                $rows[] = [$label, is_bool($value) ? ($value ? 'Yes' : 'No') : ($value ?? '—')];
             }
         }
-        $report = $this->must($report);
-        $data = json_decode((string) $report['qc_data'], true);
-        $this->render('quality/show', ['title' => $report['report_number'], 'report' => $report, 'data' => is_array($data) ? $data : []]);
+        return $rows;
     }
 
     public function create(): void
     {
         $batch = (string) ($_GET['batch'] ?? '');
-        $this->render('quality/form', $this->formData(['batch_number' => $batch, 'status' => 'PASS', 'sample_size' => '5'], $this->templateRows($batch)));
+        if ($batch !== '') {
+            $sets = Db::call('sp_qc_batch', [$this->uid(), $batch]);
+            if (!empty($sets[0])) {
+                $this->render('quality/inspect', $this->inspectionData($sets, [], $this->idParam('row')));
+                return;
+            }
+        }
+        $this->render('quality/form', $this->formData(['batch_number' => $batch, 'status' => 'PENDING', 'sample_size' => '5'], $this->templateRows($batch)));
+    }
+
+    private function inspectionData(array $sets, array $post, string $rowId): array
+    {
+        $batch = $this->must($sets[0][0] ?? null);
+        $sheets = array_column($sets[5] ?? [], null, 'id');
+        $source = $rowId !== '' ? $this->must($sheets[$rowId] ?? null) : null;
+        $values = $source ? json_decode($source['readings'],true) : ($post['reading'] ?? []);
+        return ['title'=>'Inspect ' . $batch['batch_number'], 'batch'=>$batch, 'jobs'=>$sets[1] ?? [],
+            'cartons'=>$sets[2] ?? [], 'fields'=>$sets[3] ?? [], 'history'=>$sets[4] ?? [],
+            'sheets'=>$sheets, 'source'=>$source, 'values'=>is_array($values) ? $values : [],
+            'reworks'=>$sets[6] ?? [], 'post'=>$post];
+    }
+
+    public function decide(): void
+    {
+        $sets = Db::call('sp_qc_batch', [$this->uid(), $this->str('batch_number')]);
+        $d = $this->inspectionData($sets, $_POST, $this->str('row_id'));
+        $this->saving(function () use ($d) {
+            $result = $this->str('result');
+            if (!ctype_digit($this->str('sample_size')) || (int)$this->str('sample_size') < 1) {
+                throw new AppError('Enter a positive whole sample size.');
+            }
+            if ($result === 'SCRAP' && $this->str('write_off') !== '1') {
+                throw new AppError('Confirm the whole batch write-off before scrapping it.');
+            }
+            if (mb_strlen($this->str('notes')) > 500) throw new AppError('Use up to 500 characters for the notes.');
+            $readings = [];
+            foreach ($d['fields'] as $f) {
+                $v = $d['values'][$f['code']] ?? '';
+                if (!is_scalar($v)) throw new AppError('Check each reading.');
+                $readings[$f['code']] = trim((string)$v);
+            }
+            $report = Db::callOut('sp_qc_decide', [$this->uid(),$d['batch']['batch_id'],$this->str('revision'),
+                $this->str('job'),$this->nul('serial'),$this->nul('row_id'),(int)$this->str('sample_size'),
+                json_encode((object)$readings,JSON_THROW_ON_ERROR),$result,$this->nul('notes')])[0];
+            Flash::success(match ($result) {
+                'PASS'=>'Batch approved for the inspected quantity.',
+                'REWORK'=>'Rework sent to the shop floor. A new inspection is required.',
+                'SCRAP'=>'The batch was written off.',
+                default=>'Decision saved. This batch is blocked from packing.',
+            });
+            redirect('/quality/' . $report);
+        }, 'quality/inspect', $d);
     }
 
     public function store(): void
@@ -110,8 +177,10 @@ final class QualityController extends Controller
     {
         $batches = [];
         foreach (Db::rows('sp_batch_list', [$this->uid(), null]) as $b) {
+            if ($b['source'] === 'EXTRUSION') continue;
             $batches[$b['batch_number']] = $b['batch_number'] . ' - ' . $b['item_name'] . ' (' . trim_zeros($b['quantity']) . ' ' . $b['uom'] . ')';
         }
-        return ['title' => 'New inspection', 'row' => $row, 'rows' => $rows, 'batches' => $batches];
+        return ['title' => 'New inspection', 'row' => $row, 'rows' => $rows, 'batches' => $batches,
+            'queue' => Db::rows('sp_qc_queue', [$this->uid()])];
     }
 }

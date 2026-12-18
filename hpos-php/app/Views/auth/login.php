@@ -8,7 +8,7 @@
   <form method="post" action="<?= e(url('/login')) ?>" autocomplete="on">
     <?= App\Core\Csrf::field() ?>
     <label for="email">Email address</label>
-    <input id="email" name="email" type="email" value="<?= e($email) ?>" autocomplete="username" placeholder="operator@himalayaplast.com" required autofocus>
+    <input id="email" name="email" type="email" value="<?= e($email) ?>" autocomplete="username" required autofocus>
     <label for="password">Password</label>
     <input id="password" name="password" type="password" autocomplete="current-password" placeholder="••••••••" required>
     <button class="btn btn-primary btn-block" type="submit">Sign in</button>

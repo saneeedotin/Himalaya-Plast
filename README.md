@@ -6,7 +6,7 @@ no framework) in front of a MySQL database that holds every business rule as sto
 
 ```
 hpos-php/      the web app (PHP) and its command-line tools
-database/mysql/  29 SQL files, loaded in order
+database/mysql/  30 SQL files, loaded in order
 docs/          deploy guide, handover notes, permissions
 ```
 

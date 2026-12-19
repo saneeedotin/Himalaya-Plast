@@ -148,6 +148,7 @@ final class OrderController extends Controller
         [$source, $quotedLines] = Db::call('sp_order_quote', [$this->uid(), $p['id']]);
         [$schedule,$slots,$purchases] = Db::call('sp_order_schedule', [$this->uid(),$p['id']]);
         $this->render('orders/show', [
+            'collections'=>can('Accounts') ? Db::rows('sp_collection_list', [$this->uid(),$p['id']]) : [],
             'schedule'=>$schedule[0] ?? null, 'slots'=>$slots, 'purchases'=>$purchases,
             'po' => $journey[0][0],
             'sourceQuote' => $source[0] ?? null,

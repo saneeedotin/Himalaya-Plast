@@ -43,6 +43,20 @@ $shortcuts = array_values(array_filter([
   </div>
 </section>
 
+<?php if ($reminders && array_sum($reminders)): ?>
+<section class="card">
+  <div class="journey-head">
+    <h2>BookKeeper follow-up</h2>
+    <a href="<?= e(url('/collections')) ?>">All collections</a>
+  </div>
+  <div class="form-actions">
+    <?php foreach (['late'=>['overdue','overdue'],'due'=>['today_count','due today'],'missing'=>['missing_count','awaiting invoice']] as $filter=>[$key,$label]): ?>
+      <?php if ($reminders[$key]): ?><a class="btn" href="<?= e(url('/collections?view='.$filter)) ?>"><?= (int)$reminders[$key] ?> <?= e($label) ?></a><?php endif; ?>
+    <?php endforeach; ?>
+  </div>
+</section>
+<?php endif; ?>
+
 <?php if ($queue): ?>
 <div class="page-head">
   <h2>Orders awaiting action</h2>

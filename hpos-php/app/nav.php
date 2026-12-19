@@ -62,6 +62,7 @@ return [
         ['label' => 'Dispatch',      'path' => '/dispatch',      'perm' => ['Dispatch', 'read'], 'exclude' => ['/dispatch/new'], 'match' => ['/scan/dispatch'], 'icon' => 'truck'],
     ]],
     ['stage' => 10, 'items' => [
+        ['label' => 'BookKeeper follow-up', 'path' => '/collections', 'perm' => ['Accounts', 'read'], 'icon' => 'receipt'],
         ['label' => 'Receivables',            'path' => '/receivables',       'perm' => ['Accounts', 'read'], 'icon' => 'activity'],
         ['label' => 'Payments',               'path' => '/payments',          'perm' => ['Accounts', 'read'], 'icon' => 'wallet'],
     ]],

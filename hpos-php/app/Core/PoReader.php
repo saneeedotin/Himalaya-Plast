@@ -26,7 +26,7 @@ final class PoReader
         return $warnings;
     }
 
-    public static function upload(array $file): array
+    public static function upload(array $file, bool $collection = false): array
     {
         $path = $file['tmp_name'] ?? '';
         if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK ||
@@ -45,7 +45,7 @@ final class PoReader
                 throw new AppError('Choose an image up to 24 megapixels.');
             }
         }
-        $result = self::read($path, $mime);
+        $result = self::read($path, $mime, $collection);
         if (!empty($result['wrong_type'])) {
             throw new AppError('This looks like a tax invoice. Upload the customer purchase order here.');
         }
@@ -53,7 +53,7 @@ final class PoReader
             json_encode($result, JSON_THROW_ON_ERROR)];
     }
 
-    private static function read(string $path, string $mime): array
+    private static function read(string $path, string $mime, bool $collection): array
     {
         $fallback = ['warnings'=>['Automatic reading unavailable. Open the original and enter the verified details manually.']];
         if (!function_exists('proc_open')) {
@@ -78,7 +78,7 @@ final class PoReader
         }
         // No shell, user-supplied filename or customer data on the command line.
         $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
-        $process = @proc_open([$python, HPOS_ROOT . '/tools/read_po.py', $path, $mime],
+        $process = @proc_open([$python, HPOS_ROOT . '/tools/read_po.py', $path, $mime, $collection ? 'collection' : 'po'],
             [0=>['file',$null,'r'], 1=>$out, 2=>['file',$null,'a']], $pipes, HPOS_ROOT, $env);
         if (!is_resource($process)) {
             return $fallback;

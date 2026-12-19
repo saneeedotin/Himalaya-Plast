@@ -100,8 +100,8 @@ foreach (['pdo_mysql', 'mbstring', 'json', 'openssl', 'fileinfo'] as $ext) {
 }
 $files = glob($sqlDir . '/[0-9][0-9]_*.sql') ?: [];
 sort($files);
-if (count($files) < 29) {
-    stop('Expected at least 29 SQL files in ' . $sqlDir . ' but found ' . count($files) . '.');
+if (count($files) < 30) {
+    stop('Expected at least 30 SQL files in ' . $sqlDir . ' but found ' . count($files) . '.');
 }
 if ($writeConfig && is_file($configFile)) {
     stop('config/config.php already exists, so this looks like an installed copy. Delete it first, or use --no-config.');

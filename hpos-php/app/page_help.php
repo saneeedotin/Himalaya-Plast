@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 // Keyed by view template, so aliases, record IDs and form errors share the right help.
 return [
+    'collections/index' => 'Track dispatched orders and review due or overdue invoices. The owner can upload a BookKeeper document or enter verified figures manually. These records do not post to the ledger.',
+    'collections/review' => 'Confirm the customer and order against the original. Record cumulative receipts, leaving the amount blank until verified. Correcting a receipt preserves the previous review.',
     'account/profile' => 'Update your name and phone number, change your password or appearance, and review recent sign-ins to your account.',
     'auth/login' => 'Sign in with the email address and password for your HPOS account. Ask your administrator for access or a password reset.',
     'boms/form' => 'Define how much raw material is needed to make a given quantity of a finished product. Enter the expected scrap so HPOS can calculate material requirements.',

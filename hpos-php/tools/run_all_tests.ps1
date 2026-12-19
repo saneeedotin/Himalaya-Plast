@@ -50,6 +50,7 @@ if (Get-Command python -ErrorAction SilentlyContinue) {
 }
 if ($ConfigPath -eq '') {
   Run 'Database scenario (stored procedures)' { & $php "$root\tools\scenario_test.php" }
+  Run 'BookKeeper follow-up' { & $php "$root\tools\collections_test.php" }
   Run 'Books ledger (stored procedures)' { & $php "$root\tools\books_test.php" }
   Run 'QC sheets (stored procedures)' { & $php "$root\tools\qc_sheets_test.php" }
   Run 'Job checklist (stored procedures)' { & $php "$root\tools\checklist_test.php" }

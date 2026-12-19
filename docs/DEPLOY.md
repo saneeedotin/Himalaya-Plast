@@ -48,14 +48,14 @@ On cPanel create these in MySQL Databases and add each user to the database with
 
 ## 3. Load the database
 
-For existing databases, back up first and follow the [upgrade sequence](ORDER-JOURNEY-SETUP.md#database-rollout). For a fresh database, load all 29 files in order as `hpos_admin` using a client that handles `DELIMITER`.
+For existing databases, back up first and follow the [upgrade sequence](ORDER-JOURNEY-SETUP.md#database-rollout). For a fresh database, load all 30 files in order as `hpos_admin` using a client that handles `DELIMITER`.
 
     01_schema  02_views  03_core_procedures  04_masters_orders_production  05_buying_quality_dispatch
     06_accounts_alerts  07_read_procedures  08_triggers  09_seed  10_books  11_books_screens  12_qc_sheets
     13_job_checklist  14_planning  15_customer_insight  16_buying_advice  17_deadline_advice  18_machine_stock
     19_qc_custom_fields  20_today  21_meeting_workflows  22_order_journey  23_sales_pipeline
     24_record_actions  25_production_schedule  26_production_runs  27_quality_control
-    28_factory_sheets  29_packing
+    28_factory_sheets  29_packing  30_collections
 
 * Each file starts with `USE hpos;`. Edit that line if your database has another name (cPanel prefixes names, for example `acme_hpos`).
 * Binary logging: MySQL 8 refuses to create functions and triggers for an account without the SUPER privilege. If file 03 or 08 stops with

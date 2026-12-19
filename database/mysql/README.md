@@ -64,6 +64,7 @@ Also set `system_settings.company_gstin` (and `company_state_code`, default 24) 
 | 27_quality_control | Production batch inspections, measurement snapshots, automatic holds and rework history |
 | 28_factory_sheets | Daily manufacturing dates, order start dates, supervisor names and reading serials |
 | 29_packing | Carton checks, per-product balances, leftover storage, packing slips and dispatch barcode links |
+| 30_collections | BookKeeper evidence, owner-confirmed balances, correction history and payment reminders |
 
 For the upgrade from 21 or 22, follow the [order journey setup guide](../../docs/ORDER-JOURNEY-SETUP.md). It includes changes to earlier procedures.
 

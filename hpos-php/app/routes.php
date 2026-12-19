@@ -249,6 +249,12 @@ $r->get('/search', [new SearchController(), 'index']);
 $r->get('/search/suggest', [new SearchController(), 'suggest']);
 
 // accounts
+$collections = new App\Controllers\CollectionController();
+$r->get('/collections', [$collections, 'index'], ['perm' => ['Accounts', 'read']]);
+$r->get('/collections/review', [$collections, 'review'], ['perm' => ['Accounts', 'update']]);
+$r->get('/collections/{id}/original', [$collections, 'original'], ['perm' => ['Accounts', 'read']]);
+$r->post('/collections/upload', [$collections, 'upload'], ['perm' => ['Accounts', 'update']]);
+$r->post('/collections', [$collections, 'save'], ['perm' => ['Accounts', 'update']]);
 $inv = new InvoiceController();
 $r->get('/invoices', [$inv, 'index'], ['perm' => ['Accounts', 'read']]);
 $r->get('/invoices/{id}', [$inv, 'show'], ['perm' => ['Accounts', 'read']]);

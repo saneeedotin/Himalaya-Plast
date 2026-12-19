@@ -146,5 +146,67 @@ def parse(pages, ocr):
             "schedule":schedule, "lines":lines, "warnings":warnings, "pages":pages}
 
 
+def collection(pages, ocr):
+    """Only suggest labelled, unambiguous values. Receipt amounts are incremental."""
+    text = unicodedata.normalize("NFKC", "\n".join(pages))
+    warnings = []
+    result = {"pages": pages, "warnings": warnings}
+    if ocr:
+        warnings.append("Check scanned digits and dates against the original.")
+
+    def unique(label, pattern):
+        matches = list(dict.fromkeys(re.findall(pattern, text, re.I | re.M)))
+        if len(matches) > 1:
+            warnings.append("Multiple " + label + " values. Verify manually.")
+        return matches[0] if len(matches) == 1 else ""
+
+    numbers = set(re.findall(r"\b(?:invoice|inv\.?|bill)\s*(?:no\.?|number|#)\s*[:#-]?\s*([A-Z0-9][\w./-]*)", text, re.I))
+    if len(numbers) > 1:
+        warnings.append("Multiple invoices detected. Use one document per invoice or allocate manually.")
+        return result
+    result["invoice_no"] = next(iter(numbers), "")
+    result["po"] = unique("PO", r"\b(?:purchase order|p\.?o\.?)\s*(?:no\.?|number|#)\s*[:#-]?\s*([\w./-]+)")
+    result["order"] = unique("sales order", r"\b(SO-\d{4}-\d+)\b")
+    result["note"] = unique("dispatch", r"\b(DN-\d{4}-\d+)\b")
+    result["gstins"] = re.findall(r"\b\d{2}[A-Z]{5}\d{4}[A-Z]\wZ\w", text.upper())
+    result["reference_no"] = unique("payment reference", r"\b(?:utr|transaction[ \t]*id|receipt[ \t]*no\.?)[ \t]*[:#-]?[ \t]*([\w./-]+)")
+    for key, label in (("invoice_date", "invoice date|bill date|dated"), ("due_date", "due date|payment due"),
+                       ("received_on", "receipt date|paid on|payment date")):
+        value = unique(key.replace("_", " "), r"\b(?:" + label.replace(" ",r"[ \t]*") + r")\s*:?\s*(\d{1,4}[-./ ][a-z0-9]{1,9}[-./ ]\d{2,4})\b")
+        for fmt in ("%d-%m-%Y", "%Y-%m-%d", "%d-%b-%Y", "%d-%B-%Y", "%d-%b-%y", "%d-%m-%y"):
+            try:
+                result[key] = datetime.strptime(re.sub(r"[./ ]", "-", value), fmt).date().isoformat()
+                break
+            except ValueError:
+                continue
+
+    def money(label):
+        label = label.replace(" ", r"[ \t]*")
+        raw = unique("amount", r"^[ \t]*(?:" + label + r")[ \t:]*(?:INR|Rs\.?|₹)?[ \t]*([\d,]+(?:\.\d{1,2})?)[ \t]*$")
+        if raw and re.fullmatch(r"\d+|\d{1,3}(?:,\d{2})*,\d{3}|\d{1,3}(?:,\d{3})+", raw.split(".")[0]):
+            return Decimal(raw.replace(",", ""))
+        return None
+
+    total = money("grand total|invoice total|invoice value|total amount|net amount|bill amount|total invoice value")
+    paid = money("amount paid|total paid|paid amount|total received|paid")
+    balance = money("balance due|amount due|outstanding(?: amount)?|balance payable")
+    receipt = money("receipt amount|amount received|received amount")
+    if total is not None and total > 0:
+        result["total"] = str(total)
+        if balance is not None and paid is None:
+            paid = total - balance
+        if paid is not None and 0 <= paid <= total and (balance is None or paid + balance == total):
+            result["received"] = str(paid)
+        elif paid is not None:
+            warnings.append("Conflicting amounts. Check the billed, received and outstanding figures.")
+    if receipt is not None:
+        result["receipt"] = str(receipt)
+        warnings.append("Receipt amount ₹" + str(receipt) + ". Check prior receipts before confirming the cumulative total.")
+    if "received" not in result:
+        warnings.append("No confirmed cumulative payment. Leave received blank until verified.")
+    return result
+
+
 if __name__ == "__main__":
-    print(json.dumps(parse(*read(Path(sys.argv[1]), sys.argv[2] == "application/pdf"))))
+    reader = collection if sys.argv[3:4] == ["collection"] else parse
+    print(json.dumps(reader(*read(Path(sys.argv[1]), sys.argv[2] == "application/pdf"))))

@@ -197,6 +197,18 @@ $started = (float) $order['produced_qty'] > 0; ?>
 </div>
 <?php endif; ?>
 
+<?php if ($collections): ?>
+<h2>BookKeeper follow-up</h2>
+<section class="card">
+  <?php foreach ($collections as $entry): ?>
+    <p><strong><?= e($entry['invoice_no'] ?: 'Invoice needed') ?></strong> · <?= e($entry['state']) ?>
+    <?php if ($entry['total'] !== null): ?> · Billed ₹<?= fmt_num($entry['total']) ?> · Due <?= e($entry['due_date']) ?>
+      <?= $entry['balance'] === null ? ' · Balance unverified' : ' · Outstanding ₹'.fmt_num($entry['balance']) ?>
+    <?php endif; ?></p>
+  <?php endforeach; ?>
+  <a class="btn" href="<?= e(url('/collections?order='.$id)) ?>">View payment history</a>
+</section>
+<?php endif; ?>
 <?php if ($invoices): ?>
 <h2>Invoices</h2>
 <div class="card flush">

@@ -1,9 +1,24 @@
 """Parser regression tests without a database or customer documents."""
 import unittest
-from read_po import parse
+from read_po import collection, parse
 
 
 class PurchaseOrders(unittest.TestCase):
+    def test_collection(self):
+        doc = "Tax Invoice\nInvoice No: BK-33\nInvoice Date: 01/12/2026\nDue Date: 20-Dec-2026\nSO-2026-00001\nGrand Total ₹ 1,18,000.00"
+        fields = collection([doc], False)
+        self.assertEqual(fields['invoice_no'], 'BK-33')
+        self.assertEqual(fields['order'], 'SO-2026-00001')
+        self.assertEqual(fields['total'], '118000.00')
+        self.assertEqual(fields['due_date'], '2026-12-20')
+        self.assertNotIn('received', fields)
+        self.assertEqual(collection([doc+"\nBalance Due 18000"], True)['received'], '100000.00')
+        self.assertNotIn('received', collection([doc+"\nAmount Paid 100\nBalance Due 10"], True))
+        self.assertNotIn('received', collection([doc+"\nReceipt Amount 500"], True))
+        self.assertNotIn('total', collection([doc+"\nInvoice No: BK-34"], True))
+        self.assertNotIn('received', collection([doc+"\nAmount Paid -100"], False))
+        self.assertEqual(collection(["GrandTotal 15000\nAmountPaid 5000"], True)['received'], '5000')
+
     def test_lines_and_schedule(self):
         fields = parse([
             "Purchase Order\nDocument No : PO/26 123456\nDocument Date : 14-Dec-2026\n"

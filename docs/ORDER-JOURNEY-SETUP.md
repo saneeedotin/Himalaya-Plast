@@ -4,7 +4,7 @@ The operating sequence for an uploaded PO is **Review → Submit → Owner decis
 
 ## Database rollout
 
-Use a staging copy and back up the app and database together. A fresh install automatically loads 29 numbered SQL files. Pause writes during upgrades. Each file has a `USE hpos` statement. Set it to the intended schema before running it. From 25, go directly to step 4. From 26, start with step 5. From 28, start with step 6.
+Use a staging copy and back up the app and database together. A fresh install automatically loads 30 numbered SQL files. Pause writes during upgrades. Each file has a `USE hpos` statement. Set it to the intended schema before running it. From 25, go directly to step 4. From 26, start with step 5. From 28, start with step 6. From the latest 29 release, start with step 8.
 
 1. From 21, load [22_order_journey.sql](../database/mysql/22_order_journey.sql) and refresh [17_deadline_advice.sql](../database/mysql/17_deadline_advice.sql). From 21 or 22, also load [23_sales_pipeline.sql](../database/mysql/23_sales_pipeline.sql).
 2. From all three versions, load [24_record_actions.sql](../database/mysql/24_record_actions.sql), then [25_production_schedule.sql](../database/mysql/25_production_schedule.sql).
@@ -15,6 +15,13 @@ Use a staging copy and back up the app and database together. A fresh install au
 6. Reconcile any partially packed legacy delivery notes before upgrading. Load [29_packing.sql](../database/mysql/29_packing.sql), then refresh 04, 05, 07, 21 and 26 in order. Historical labels remain readable. HPOS cannot infer their original production serials or weights.
 
 7. Refresh [11_books_screens.sql](../database/mysql/11_books_screens.sql) for credit and debit note posting checks. If upgrading an earlier build already on 29, refresh 07, 21 and 11 in that order for export and posting fixes.
+8. Apply [30_collections.sql](../database/mysql/30_collections.sql) before publishing PHP. Confirm the designated owner has Accounts read and update rights. Keep original documents and backups private.
+
+## Stage 10 · BookKeeper follow-up
+
+Open Payment follow-up → BookKeeper follow-up. Upload a PDF or image for one invoice or receipt. Review suggested matches against the customer, invoice number, financial year and order. Select the existing invoice for payments. Enter the cumulative amount received, including prior receipts. A blank value means unknown. Confirm zero only with evidence. Allocate combined receipts manually across individual invoices and include the shared reference.
+
+Use Update to correct a balance or record a reversal. A void retains history and releases an incorrect link. Overdue reminders appear on Home. No ledger entries or external messages are created. Direct sync requires a verified vendor interface.
 
 Deploy the matching PHP, JS and CSS together. Existing confirmed orders keep their reservations and work orders. Earlier drafts must go through approval. Previously recorded work and dispatch events appear in history. Unknown decisions remain unknown. To roll back before reopening writes, restore the backup and prior PHP together.
 

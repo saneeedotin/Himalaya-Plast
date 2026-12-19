@@ -19,6 +19,7 @@ final class HomeController
         )), 0, 5);
         // what to do today: suggestions only, each linking to the screen where a person acts
         View::render('home', [
+            'reminders'=>can('Accounts') ? Db::row('sp_collection_reminders',[Auth::id()]) : null,
             'title' => 'Home', 'user' => Auth::user(), 'kpi' => $kpi, 'alerts' => $alerts,
             'todo' => Db::rows('sp_today_suggestions', [Auth::id()]),
             'queue' => can('SalesOrders', 'read') ? Db::rows('sp_order_queue', [Auth::id()]) : [],

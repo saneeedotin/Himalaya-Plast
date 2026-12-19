@@ -29,11 +29,15 @@ final class Db
             $c['name'] ?? 'hpos',
             $c['charset'] ?? 'utf8mb4'
         );
-        return new PDO($dsn, (string) ($c['user'] ?? ''), (string) ($c['pass'] ?? ''), [
+        $pdo = new PDO($dsn, (string) ($c['user'] ?? ''), (string) ($c['pass'] ?? ''), [
             PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
             PDO::ATTR_EMULATE_PREPARES   => false,
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
         ]);
+        if (isset($c['timezone'])) {
+            $pdo->prepare('SET SESSION time_zone = ?')->execute([$c['timezone']]);
+        }
+        return $pdo;
     }
 
     /**

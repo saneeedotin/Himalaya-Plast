@@ -1,0 +1,15 @@
+**
+!Dockerfile
+!deploy/
+!deploy/railway.php
+!deploy/start.sh
+!hpos-php/
+!hpos-php/app/
+!hpos-php/app/**
+!hpos-php/public/
+!hpos-php/public/**
+!hpos-php/tools/
+!hpos-php/tools/cron.php
+!hpos-php/tools/setup.php
+!hpos-php/tools/read_po.py
+!hpos-php/tools/po-requirements.txt

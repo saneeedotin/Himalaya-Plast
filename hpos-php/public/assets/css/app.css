@@ -603,8 +603,10 @@ a.tile:hover { border-color: var(--ring); }
   .paper { padding: 0; }
 }
 
+.menu-close.icon-btn, .filter-toggle { display: none; }
+
 /* narrow screens: sidebar becomes a drawer, a dock sits at the bottom */
-@media (max-width: 900px) {
+@media screen and (max-width: 900px) {
   .main { margin-left: 0; }
   .topbar { padding: 10px 16px; }
   .content { padding: 4px 16px 112px; }
@@ -620,7 +622,7 @@ a.tile:hover { border-color: var(--ring); }
   .sidebar.open { transform: none; }
   body:has(.sidebar.open)::before { content: ""; position: fixed; inset: 0; z-index: 35; background: rgba(15, 23, 42, .45); }
   .table { display: block; overflow-x: auto; }
-  .table a, .alert-list a, .today-text a { display: inline-block; padding: 8px 0; }
+  .table a:not(.btn), .alert-list a, .today-text a { display: inline-block; padding: 8px 0; }
   .grid-2 { grid-template-columns: 1fr; }
   .bom-line { grid-template-columns: 1fr 110px; }
   .order-line, .invoice-line { grid-template-columns: 1fr 1fr; }

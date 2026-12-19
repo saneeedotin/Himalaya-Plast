@@ -40,7 +40,7 @@
   .order-register.table { display:table; }
   .order-register.table .row-tools { position:static; box-shadow:none; }
 }
-@media(max-width:700px) {
+@media screen and (max-width:700px) {
   .order-register.table, .order-register tbody { display:block; }
   .order-register thead { display:none; }
   .order-register tbody tr { display:grid; grid-template-columns:1fr 1fr; padding:12px; border-bottom:1px solid var(--border); }

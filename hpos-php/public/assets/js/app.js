@@ -54,16 +54,26 @@
   var toggle = document.querySelector('.menu-toggle');
   var sidebar = document.getElementById('sidebar');
   if (toggle && sidebar) {
+    var drawer = window.matchMedia('(max-width: 900px)');
+    var main = document.querySelector('.main');
+    var dock = toggle.closest('.dock');
     var setOpen = function (open) {
+      var wasOpen = sidebar.classList.contains('open');
+      sidebar.inert = drawer.matches && !open;
+      main.inert = dock.inert = open;
       sidebar.classList.toggle('open', open);
-      toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+      toggle.setAttribute('aria-expanded', String(open));
       if (open) {
         var target = sidebar.querySelector('a.active') || sidebar.querySelector('a');
-        if (target) target.focus();
-      } else if (sidebar.contains(document.activeElement)) {
-        toggle.focus();
+        target.focus({preventScroll:true});
+        target.scrollIntoView({block:'nearest'});
+      } else if (wasOpen && drawer.matches) {
+        toggle.focus({preventScroll:true});
       }
     };
+    setOpen(false);
+    drawer.addEventListener('change', function () { setOpen(false); });
+    sidebar.querySelector('.menu-close').addEventListener('click', function () { setOpen(false); });
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape' && sidebar.classList.contains('open')) {
         setOpen(false);

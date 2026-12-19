@@ -31,10 +31,13 @@ $dock = array_values(array_filter([
 <script src="<?= e(asset('js/theme.js')) ?>"></script>
 <link rel="stylesheet" href="<?= e(asset('css/app.css')) ?>">
 <link rel="stylesheet" href="<?= e(asset('css/journey.css')) ?>">
+<link rel="stylesheet" href="<?= e(asset('css/mobile.css')) ?>" media="screen">
 <script src="<?= e(asset('js/app.js')) ?>" defer></script>
+<script src="<?= e(asset('js/mobile.js')) ?>" defer></script>
 </head>
 <body<?php if ($user): ?> data-base="<?= e(base_path()) ?>" data-csrf="<?= e(App\Core\Csrf::token()) ?>" data-poll="<?= e(url('/notifications/poll')) ?>" data-sw="<?= e(url('/sw.js')) ?>" data-push-status="<?= e(url('/push/status')) ?>" data-push-subscribe="<?= e(url('/push/subscribe')) ?>" data-push-unsubscribe="<?= e(url('/push/unsubscribe')) ?>" data-push-test="<?= e(url('/push/test')) ?>"<?php endif; ?>>
 <nav class="sidebar" id="sidebar" aria-label="Main">
+  <button type="button" class="menu-close icon-btn" aria-label="Close menu">&times;</button>
   <a class="sidebar-brand" href="<?= e(url('/')) ?>">
     <span class="brand-mark"><?= icon('layers') ?></span>
     <span><span class="brand-name">himalaya plast</span><span class="brand-sub">Factory OS</span></span>

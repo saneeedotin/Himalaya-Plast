@@ -6,7 +6,9 @@
 <title><?= e($title) ?> · HPOS</title>
 <script src="<?= e(asset('js/theme.js')) ?>"></script>
 <link rel="stylesheet" href="<?= e(asset('css/app.css')) ?>">
+<link rel="stylesheet" href="<?= e(asset('css/mobile.css')) ?>" media="screen">
 <script src="<?= e(asset('js/app.js')) ?>" defer></script>
+<script src="<?= e(asset('js/mobile.js')) ?>" defer></script>
 </head>
 <body class="bare">
 <main class="bare-content">

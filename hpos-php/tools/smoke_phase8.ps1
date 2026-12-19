@@ -16,7 +16,7 @@ function Journal($rows) { $p = @(); foreach ($l in $rows) { $p += , @('account[]
 Start-Dev
 try {
   $tag = -join ((65..90) | Get-Random -Count 5 | ForEach-Object { [char]$_ }); $t = $tag.ToLower()
-  $today = (Get-Date).ToString('yyyy-MM-dd')
+  $today = (Get-FactoryTime).ToString('yyyy-MM-dd')
   $c = $creds
   $a = Sign-In $c[0] $c[1]; $s = $a.Session
   Ok 'admin login' ($a.Response.StatusCode -eq 303)
@@ -55,7 +55,7 @@ try {
   Ok 'expense: paid from the bank account' ($r.StatusCode -eq 303); $vExp = Id $r.Location
   $r = Post $s '/books/vouchers/new?type=EXPENSE' '/books/vouchers' @(@('type', 'EXPENSE'), @('date', $today), @('account', $exp), @('paid_from', $bank), @('amount', '0'))
   Ok 'expense: a zero amount is refused' ($r.StatusCode -eq 422 -and $r.Content -match 'above zero')
-  $r = Post $s '/books/vouchers/new?type=EXPENSE' '/books/vouchers' @(@('type', 'EXPENSE'), @('date', (Get-Date).AddDays(3).ToString('yyyy-MM-dd')), @('account', $exp), @('paid_from', $bank), @('amount', '5'))
+  $r = Post $s '/books/vouchers/new?type=EXPENSE' '/books/vouchers' @(@('type', 'EXPENSE'), @('date', (Get-FactoryTime).AddDays(3).ToString('yyyy-MM-dd')), @('account', $exp), @('paid_from', $bank), @('amount', '5'))
   Ok 'expense: a future date is refused' ($r.StatusCode -eq 422 -and $r.Content -match 'future')
   $r = Post $s '/books/vouchers/new?type=EXPENSE' '/books/vouchers' @(@('type', 'EXPENSE'), @('date', $today), @('account', $bank), @('paid_from', $cash), @('amount', '5'))
   Ok 'expense: must debit an expense account' ($r.StatusCode -eq 422 -and $r.Content -match 'expense account')

@@ -10,7 +10,7 @@ function Download($session, $path) { $resp = $session.GetAsync("$base$path").Get
 Start-Dev
 try {
   $tag = -join ((65..90) | Get-Random -Count 5 | ForEach-Object { [char]$_ }); $t = $tag.ToLower()
-  $today = (Get-Date).ToString('yyyy-MM-dd')
+  $today = (Get-FactoryTime).ToString('yyyy-MM-dd')
   $c = $creds
   $a = Sign-In $c[0] $c[1]; $s = $a.Session
   Ok 'admin login' ($a.Response.StatusCode -eq 303)
@@ -29,7 +29,7 @@ try {
   Post $s '/boms/new' '/boms' @(@('name', "BOM $tag"), @('fg_item_id', $ids.fg), @('output_qty', '100'), @('scrap_percent', '2.5'), @('rm_item_id[]', $ids.rm), @('qty_per_unit[]', '5')) | Out-Null
   $r = Post $s '/workstations/new' '/workstations' @(@('code', "WS$tag"), @('name', "Line $tag"), @('hourly_rate', '400'), @('status', 'IDLE')); $ws = Id $r.Location
   Post $s '/scan/receive' '/scan/receive' @(@('item_code', "RM$tag"), @('qty', '30'), @('barcode', "BAG-$tag-1")) | Out-Null
-  $future = (Get-Date).AddDays(10).ToString('yyyy-MM-dd')
+  $future = (Get-FactoryTime).AddDays(10).ToString('yyyy-MM-dd')
   $r = Post $s '/orders/new' '/orders' @(@('customer_id', $cust), @('delivery_date', $future), @('approval_method', 'EMAIL'), @('notes', ''), @('item_id[]', $ids.fg), @('qty[]', '100'), @('rate[]', '40'))
   $A = Id $r.Location
   Submit-PlannedOrder $s $A
@@ -69,11 +69,11 @@ try {
   $r = Get-Page $s "/quality/sheets/$sh"
   Ok 'sheet: header has number, batch, product, colour from the item, metres, M number' ($r.Content -match 'QS-\d{4}-\d{5}' -and $r.Content -match 'BATCH-FG-' -and $r.Content -match "FG$tag" -and $r.Content -match 'data-paper="colour">Black' -and $r.Content -match 'data-paper="metres">800' -and $r.Content -match 'M-04')
   Ok 'sheet: the limits are listed and the add-reading form is there' ($r.Content -match 'Product limits · Pin size 4.9 to 5.1' -and $r.Content -match 'Weight 28 to 30' -and $r.Content -match 'name="v\[PIN\]"' -and $r.Content -match 'name="v\[FITTING\]"' -and $r.Content -match 'Add reading')
-  $stamp = (Get-Date).ToString('dd-MM-yyyy')
+  $stamp = (Get-FactoryTime).ToString('dd-MM-yyyy')
   Ok 'sheet: order start and manufacturing day are filled' ($r.Content -match ('data-paper="dtd">'+$stamp) -and $r.Content -match ('data-paper="mfg_date">'+$stamp))
 
   # readings
-  Post $s "/quality/sheets/$sh" "/quality/sheets/$sh/rows" @(@('serial','36'), @('supervisor','Shift Lead'), @('v[PIN]', '5.00'), @('v[WIDTH]', '11.50'), @('v[LEG]', '6.02'), @('v[WEIGHT]', '28.7'), @('measured_at', (Get-Date).ToString('yyyy-MM-ddTHH:mm')), @('v[FITTING]', 'OK')) | Out-Null
+  Post $s "/quality/sheets/$sh" "/quality/sheets/$sh/rows" @(@('serial','36'), @('supervisor','Shift Lead'), @('v[PIN]', '5.00'), @('v[WIDTH]', '11.50'), @('v[LEG]', '6.02'), @('v[WEIGHT]', '28.7'), @('measured_at', (Get-FactoryTime).ToString('yyyy-MM-ddTHH:mm')), @('v[FITTING]', 'OK')) | Out-Null
   $r = Get-Page $s "/quality/sheets/$sh"
   Ok 'reading: R-36 added, in range, with supervisor' ($r.Content -match 'R-36' -and $r.Content -match '>5<' -and $r.Content -match '>Shift Lead<' -and $r.Content -notmatch 'class="out"' -and (Flash-Of $r.Content) -match 'Reading added')
   $inspectUrl = [regex]::Match($r.Content, '/quality/new\?batch=[^"]+&amp;row=[0-9a-f-]{36}').Value.Replace('&amp;','&')
@@ -90,7 +90,7 @@ try {
   Ok 'reading: an empty reading is refused' ((Flash-Of (Get-Page $s "/quality/sheets/$sh").Content) -match 'at least one reading')
   Post $s "/quality/sheets/$sh" "/quality/sheets/$sh/rows" @(@('serial','40'), @('supervisor','Shift Lead'), @('v[PIN]', '5'), @('v[FITTING]', 'MAYBE')) | Out-Null
   Ok 'reading: an unknown fitting result is refused' ((Flash-Of (Get-Page $s "/quality/sheets/$sh").Content) -match 'listed choices')
-  Post $s "/quality/sheets/$sh" "/quality/sheets/$sh/rows" @(@('serial','40'), @('supervisor','Shift Lead'), @('v[PIN]', '5'), @('measured_at', (Get-Date).AddDays(2).ToString('yyyy-MM-ddTHH:mm'))) | Out-Null
+  Post $s "/quality/sheets/$sh" "/quality/sheets/$sh/rows" @(@('serial','40'), @('supervisor','Shift Lead'), @('v[PIN]', '5'), @('measured_at', (Get-FactoryTime).AddDays(2).ToString('yyyy-MM-ddTHH:mm'))) | Out-Null
   Ok 'reading: a time in the future is refused' ((Flash-Of (Get-Page $s "/quality/sheets/$sh").Content) -match 'future')
 
   # voiding

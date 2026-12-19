@@ -113,7 +113,7 @@ try {
   Ok 'PO list: status filter' ($r.StatusCode -eq 200 -and $r.Content -match 'BUY-PO-')
 
   # make finished goods: order 100 m, confirm, job card, produce
-  $future = (Get-Date).AddDays(10).ToString('yyyy-MM-dd')
+  $future = (Get-FactoryTime).AddDays(10).ToString('yyyy-MM-dd')
   $r = Post $s '/orders/new' '/orders' @(@('customer_id', $cust), @('delivery_date', $future), @('approval_method', 'EMAIL'), @('notes', ''), @('item_id[]', $ids.fg), @('qty[]', '100'), @('rate[]', '40'))
   $A = Id $r.Location
   Submit-PlannedOrder $s $A
@@ -124,7 +124,7 @@ try {
   $board = (Get-Page $s '/shop-floor').Content
   $card = ($board -split '<section class="card floor-card">') | Where-Object { $_ -match "WS$tag" } | Select-Object -First 1
   $jc = [regex]::Match($card, '/job-cards/([0-9a-f-]{36})/status').Groups[1].Value
-  $today = (Get-Date).ToString('yyyy-MM-dd')
+  $today = (Get-FactoryTime).ToString('yyyy-MM-dd')
   Post $s "/job-cards/$jc/plan" "/job-cards/$jc/plan" @(@('workstation_id', $ws), @('planned_start', $today), @('planned_end', $today)) | Out-Null
   Post $s '/shop-floor' "/job-cards/$jc/status" @(@('status', 'ACTIVE'), @('back', '/shop-floor')) | Out-Null
   Post $s '/shop-floor' '/production/log' @(@('job_card_id', $jc), @('type', 'METERS'), @('amount', '100'), @('back', '/shop-floor')) | Out-Null

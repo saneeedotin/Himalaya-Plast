@@ -44,7 +44,7 @@ try {
   Post $s '/boms/new' '/boms' @(@('name', "BOM $tag"), @('fg_item_id', $ids.fg), @('output_qty', '100'), @('scrap_percent', '2.5'), @('rm_item_id[]', $ids.rm), @('qty_per_unit[]', '5')) | Out-Null
   $r = Post $s '/workstations/new' '/workstations' @(@('code', "WS$tag"), @('name', "Line $tag"), @('hourly_rate', '400'), @('status', 'IDLE')); $ws = Id $r.Location
   Post $s '/scan/receive' '/scan/receive' @(@('item_code', "RM$tag"), @('qty', '30'), @('barcode', "BAG-$tag-1")) | Out-Null
-  $future = (Get-Date).AddDays(10).ToString('yyyy-MM-dd')
+  $future = (Get-FactoryTime).AddDays(10).ToString('yyyy-MM-dd')
   $r = Post $s '/orders/new' '/orders' @(@('customer_id', $cust1), @('delivery_date', $future), @('approval_method', 'EMAIL'), @('notes', ''), @('item_id[]', $ids.fg), @('qty[]', '100'), @('rate[]', '40'))
   $A = Id $r.Location
   Submit-PlannedOrder $s $A
@@ -59,11 +59,11 @@ try {
 
   # sales invoice from the order
   Ok 'invoice creation is retired' ((Get-Page $s '/invoices/new').StatusCode -eq 404 -and (Post $s '/invoices' '/invoices' @()).StatusCode -eq 405)
-  $today = (Get-Date).ToString('yyyy-MM-dd')
+  $today = (Get-FactoryTime).ToString('yyyy-MM-dd')
   $inv = New-InvoiceFixture $null $A $today $null
   $r = Get-Page $s "/invoices/$inv"
   Ok 'invoice: lines copied, CGST+SGST split for a same-state customer' ($r.Content -match 'Draft' -and $r.Content -match '4,000.00' -and $r.Content -match '360.00' -and $r.Content -match '4,720.00' -and $r.Content -match '<dt>CGST</dt>' -and $r.Content -notmatch '<dt>IGST</dt>')
-  $due = (Get-Date).AddDays(45).ToString('yyyy-MM-dd')
+  $due = (Get-FactoryTime).AddDays(45).ToString('yyyy-MM-dd')
   Ok 'invoice: due date follows the 45-day credit setting' ($r.Content -match "<dt>Due</dt><dd>$due")
   Set-InvoiceFixtureLines $inv $ids.fg 100 50 12
   $r = Get-Page $s "/invoices/$inv"
@@ -108,7 +108,7 @@ try {
   Ok 'receivables: a paid invoice drops off' ((Get-Page $s '/receivables').Content -notmatch $inv)
 
   # an overdue invoice to another-state customer: IGST and ageing
-  $old1 = (Get-Date).AddDays(-50).ToString('yyyy-MM-dd'); $old2 = (Get-Date).AddDays(-40).ToString('yyyy-MM-dd')
+  $old1 = (Get-FactoryTime).AddDays(-50).ToString('yyyy-MM-dd'); $old2 = (Get-FactoryTime).AddDays(-40).ToString('yyyy-MM-dd')
   $inv2 = New-InvoiceFixture $cust2 $null $old1 $old2
   Set-InvoiceFixtureLines $inv2 $ids.fg 10 100 18
   $r = Get-Page $s "/invoices/$inv2"

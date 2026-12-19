@@ -34,7 +34,7 @@ try {
   Ok 'lead: a company name is required' ($r.StatusCode -eq 422 -and $r.Content -match 'company name is required')
   $r = Post $s '/customer-leads/new' '/customer-leads' @(@('company_name', "Lead $tag"), @('email', 'not-an-email'), @('status', 'NEW'))
   Ok 'lead: a bad email is refused, form kept' ($r.StatusCode -eq 422 -and $r.Content -match 'email address' -and $r.Content -match "Lead $tag")
-  $r = Post $s '/customer-leads/new' '/customer-leads' @(@('company_name', "Lead $tag"), @('contact_name', 'Ravi'), @('phone', '9811111111'), @('email', "lead.$t@example.com"), @('source', 'Trade fair'), @('status', 'NEW'), @('next_follow_up', (Get-Date).AddHours(-2).ToString('yyyy-MM-ddTHH:mm')))
+  $r = Post $s '/customer-leads/new' '/customer-leads' @(@('company_name', "Lead $tag"), @('contact_name', 'Ravi'), @('phone', '9811111111'), @('email', "lead.$t@example.com"), @('source', 'Trade fair'), @('status', 'NEW'), @('next_follow_up', (Get-FactoryTime).AddHours(-2).ToString('yyyy-MM-ddTHH:mm')))
   Ok 'lead: added' ($r.StatusCode -eq 303)
   $r = Get-Page $s '/customer-leads'
   Ok 'leads list: the lead with a Due pill for its follow-up' ($r.Content -match "Lead $tag" -and $r.Content -match 'pill pill-fail">Due<')

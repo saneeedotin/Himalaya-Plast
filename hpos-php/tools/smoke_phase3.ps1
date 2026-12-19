@@ -57,7 +57,7 @@ try {
   Ok 'receive: zero weight is refused' ((Flash-Of (Get-Page $s '/scan/receive').Content) -match 'above zero')
 
   # order 500 m (needs 25.64 kg of RA and 5.13 kg of RB), confirm, find the work order
-  $future = (Get-Date).AddDays(10).ToString('yyyy-MM-dd')
+  $future = (Get-FactoryTime).AddDays(10).ToString('yyyy-MM-dd')
   $r = Post $s '/orders/new' '/orders' @(@('customer_id', $cust), @('delivery_date', $future), @('approval_method', 'EMAIL'), @('notes', ''), @('item_id[]', $ids.fg), @('qty[]', '500'), @('rate[]', '40'))
   $A = Id $r.Location
   Submit-PlannedOrder $s $A
@@ -135,7 +135,7 @@ try {
   Ok 'downtime: closing twice is refused' ((Flash-Of (Get-Page $s '/shop-floor').Content) -match 'already closed')
 
   # handovers
-  $hour = (Get-Date).ToString("yyyy-MM-dd'T'HH:00")
+  $hour = (Get-FactoryTime).ToString("yyyy-MM-dd'T'HH:00")
   $r = Post $s '/handovers/new' '/handovers' @(@('hour', $hour.Replace(':00', ':15')), @('workstation_id', $ws))
   Ok 'handover: the time must start an hour' ($r.StatusCode -eq 422 -and $r.Content -match 'start of an hour')
   $r = Post $s '/handovers/new' '/handovers' @(@('hour', $hour), @('workstation_id', $ws), @('scrap_qty', '-1'), @('notes', 'x'))

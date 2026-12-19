@@ -5,7 +5,7 @@
 
 function Role-Id($page, $name) { foreach ($m in [regex]::Matches($page, 'value="([0-9a-f-]{36})"[^>]*> (\w+)')) { if ($m.Groups[2].Value -eq $name) { return $m.Groups[1].Value } } }
 function Flash-Of($html) { ([regex]::Matches($html, 'class="alert[^"]*"[^>]*>([^<]*)<') | ForEach-Object { $_.Groups[1].Value }) -join ' | ' }
-function In-Days($n) { (Get-Date).AddDays($n).ToString('yyyy-MM-dd') }
+function In-Days($n) { (Get-FactoryTime).AddDays($n).ToString('yyyy-MM-dd') }
 # the part of the board page that belongs to one machine (the tests database holds other machines' plans too)
 function Machine-Chunk($html, $code) { foreach ($c in ($html -split '<tbody class="plan-machine">')) { if ($c -match [regex]::Escape($code) -and $c -match 'plan-ws') { return ($c -split '</tbody>')[0] } }; '' }
 

@@ -53,7 +53,7 @@ try {
   # alerts: low stock, QC waiting, overdue receivable; produced by the cron job
   $r = Post $s '/quality/new' '/quality' @(@('batch_number', "BATCH-RM-BAG-$tag-1"), @('status', 'PENDING'), @('sample_size', '5'))
   Ok 'a PENDING inspection is saved' ($r.StatusCode -eq 303)
-  $old1 = (Get-Date).AddDays(-50).ToString('yyyy-MM-dd'); $old2 = (Get-Date).AddDays(-40).ToString('yyyy-MM-dd')
+  $old1 = (Get-FactoryTime).AddDays(-50).ToString('yyyy-MM-dd'); $old2 = (Get-FactoryTime).AddDays(-40).ToString('yyyy-MM-dd')
   $inv = New-InvoiceFixture $cust $null $old1 $old2
   Set-InvoiceFixtureLines $inv $ids.fg 10 100 18
   Db-Call sp_sales_invoice_submit @('@admin', $inv, $null, $null) | Out-Null
@@ -130,7 +130,7 @@ try {
   Ok 'push: someone who is not signed in cannot subscribe' ($r.StatusCode -in 303, 401, 403, 419)
   # who is told what: an event raises one notification for the people it concerns
   $evCust = Id (Post $s '/customers/new' '/customers' @(@('name', "Event Co $tag"), @('gstin', ''), @('email', ''), @('phone', ''))).Location
-  $evDue = (Get-Date).AddDays(20).ToString('yyyy-MM-dd')
+  $evDue = (Get-FactoryTime).AddDays(20).ToString('yyyy-MM-dd')
   $evOrder = Id (Post $s '/orders/new' '/orders' @(@('customer_id', $evCust), @('delivery_date', $evDue), @('approval_method', 'EMAIL'), @('notes', ''), @('item_id[]', $ids.fg), @('qty[]', '10'), @('rate[]', '40'))).Location
   Submit-PlannedOrder $s $evOrder
   Post $s "/orders/$evOrder" "/orders/$evOrder/confirm" @(@('approval_method', 'EMAIL')) | Out-Null
@@ -140,7 +140,7 @@ try {
   $j = $r.Content | ConvertFrom-Json
   Ok 'poll: from an old time it returns the unread ones, each with a link and a priority' (@($j.items).Count -ge 1 -and $j.items[0].url -and $j.items[0].priority -and (@($j.items | Where-Object { $_.title -match "Order $evNo confirmed" }).Count -eq 1))
   # search
-  $orderFuture =(Get-Date).AddDays(10).ToString('yyyy-MM-dd')
+  $orderFuture =(Get-FactoryTime).AddDays(10).ToString('yyyy-MM-dd')
   $r = Post $s '/orders/new' '/orders' @(@('customer_id', $cust), @('delivery_date', $orderFuture), @('approval_method', 'EMAIL'), @('notes', ''), @('item_id[]', $ids.fg), @('qty[]', '100'), @('rate[]', '40'))
   $A = Id $r.Location; $orderNo = [regex]::Match((Get-Page $s "/orders/$A").Content, 'SO-\d{4}-\d{5}').Value
   $r = Get-Page $s '/search?q=x'
@@ -203,7 +203,7 @@ try {
   Ok 'Accounts: receivables and payables tiles link through' ((Get-Page $acct '/').Content -match 'href="[^"]*/receivables"')
   # who is told what (the order confirmed earlier raised one notification)
   Ok 'event: Sales sees the order confirmation' ((Get-Page $sales "/notifications?show=all").Content -match "Order $evNo confirmed")
-  Post $s "/payments/new?sales_invoice=$inv" '/payments' @(@('party_type', 'CUSTOMER'), @('party_id', $cust), @('sales_invoice_id', $inv), @('mode', 'UPI'), @('amount', '10'), @('payment_date', (Get-Date).ToString('yyyy-MM-dd')), @('post_now', '1')) | Out-Null
+  Post $s "/payments/new?sales_invoice=$inv" '/payments' @(@('party_type', 'CUSTOMER'), @('party_id', $cust), @('sales_invoice_id', $inv), @('mode', 'UPI'), @('amount', '10'), @('payment_date', (Get-FactoryTime).ToString('yyyy-MM-dd')), @('post_now', '1')) | Out-Null
   Ok 'event: a posted customer payment is shown to Accounts' ((Get-Page $acct '/notifications?show=all').Content -match 'Payment received: Rs 10.00')
   Ok 'event: it is not shown to Sales or an Operator (they have no Accounts right)' ((Get-Page $sales '/notifications?show=all').Content -notmatch 'Payment received' -and (Get-Page $op '/notifications?show=all').Content -notmatch 'Payment received')
   Ok 'event: the bell counts only what a person may see' ((((Get-Page $op '/notifications/poll').Content | ConvertFrom-Json).unread) -ne (((Get-Page $s '/notifications/poll').Content | ConvertFrom-Json).unread))

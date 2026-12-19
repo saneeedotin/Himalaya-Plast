@@ -28,7 +28,7 @@ try {
   $fg = Id $r.Location
   $r = Post $s '/boms/new' '/boms' @(@('name', "BOM $tag"), @('fg_item_id', $fg), @('output_qty', '100'), @('scrap_percent', '2.5'), @('rm_item_id[]', $rm), @('qty_per_unit[]', '5'))
   Ok 'master data set up' ($r.StatusCode -eq 303 -and $cust -and $rm -and $fg)
-  $future = (Get-Date).AddDays(10).ToString('yyyy-MM-dd')
+  $future = (Get-FactoryTime).AddDays(10).ToString('yyyy-MM-dd')
 
   $r = Post $s '/enquiries/new' '/enquiries' @(@('customer_id',$cust),@('contact',"Contact $tag"),@('channel','Phone'),@('requirement','Black gasket'),@('metres','150'),@('requested_date',$future))
   $enquiry = Id $r.Location
@@ -180,7 +180,7 @@ try {
   Ok 'order C: gone (404)' ($r.StatusCode -eq 404)
 
   # overdue
-  $past = (Get-Date).AddDays(-3).ToString('yyyy-MM-dd')
+  $past = (Get-FactoryTime).AddDays(-3).ToString('yyyy-MM-dd')
   $r = Post $s '/orders/new' '/orders' (Order-Pairs $cust $past @(, @($fg, '10', '40')))
   $D = Id $r.Location
   $r = Get-Page $s '/orders'

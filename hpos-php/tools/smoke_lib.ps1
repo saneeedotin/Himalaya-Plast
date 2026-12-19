@@ -2,6 +2,11 @@
 # Needs PHP on PATH, PowerShell 7, a *_scratch database and config/dev-admin.txt
 # (line 1 admin email, line 2 password). Tests write rows with random codes.
 $ErrorActionPreference = 'Stop'
+# Match HPOS factory dates even when the test runner is still on the previous UTC day.
+function Get-FactoryTime {
+  [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTime]::UtcNow, 'Asia/Kolkata')
+}
+
 $root = Split-Path $PSScriptRoot -Parent
 $php  = (Get-Command php -ErrorAction Stop).Source
 $creds = if ($env:HPOS_TEST_LOGIN) { Get-Content -LiteralPath $env:HPOS_TEST_LOGIN } else { Get-Content "$root\config\dev-admin.txt" }
@@ -36,7 +41,7 @@ function Id($loc) { ($loc -split '/')[-1] }
 
 function Submit-PlannedOrder($session, $order) {
   $page = "/orders/$order"
-  Post $session $page "$page/step" @(@('step','SUBMIT'), @('reference',"PO-$order"), @('po_date',(Get-Date -Format 'yyyy-MM-dd')), @('revision','0')) | Out-Null
+  Post $session $page "$page/step" @(@('step','SUBMIT'), @('reference',"PO-$order"), @('po_date',(Get-FactoryTime).ToString('yyyy-MM-dd')), @('revision','0')) | Out-Null
   Post $session $page "$page/step" @(@('step','APPROVE'), @('revision','1')) | Out-Null
   Post $session $page "$page/step" @(@('step','PLAN'), @('revision','1'), @('reference','Normal'), @('reason','Extruder one tomorrow')) | Out-Null
   Ok 'owner approval and planning' ((Get-Page $session $page).Content -match 'Production planned')

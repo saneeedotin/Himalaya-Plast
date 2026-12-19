@@ -1,5 +1,16 @@
 # Deploying HPOS on a PHP and MySQL host
 
+## Railway production
+
+The `hpos` service tracks `saneeedotin/Himalaya-Plast` on `main` with no path filters.
+Railway builds the root `Dockerfile` and checks `/login` with a 120-second timeout.
+These settings live in the production service. Keep the database and push credentials in Railway variables.
+
+After a push, compare the active deployment commit with GitHub `main` and check [the live login page](https://hpos.up.railway.app/login).
+Database changes require a separate backup and reviewed [migration](ORDER-JOURNEY-SETUP.md#database-rollout) before pushing dependent code. The web container never runs the installer.
+
+## Other PHP hosts
+
 Plain PHP, no Composer, no build step. Everything uploads by FTP or cPanel File Manager.
 Business rules live in the database; PHP only signs people in, calls stored procedures and shows the result.
 

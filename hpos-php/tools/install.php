@@ -226,7 +226,7 @@ echo OK . "Administrator $email can sign in\n";
 
 // ---- 7. config --------------------------------------------------------------------------------------------------
 $config = [
-    'db' => ['host' => $host, 'port' => $port, 'name' => $db, 'user' => $appUser, 'pass' => $appPass, 'charset' => 'utf8mb4'],
+    'db' => ['host' => $host, 'port' => $port, 'name' => $db, 'user' => $appUser, 'pass' => $appPass, 'charset' => 'utf8mb4', 'timezone' => '+05:30'],
     'session_hours' => 8,
     'debug' => false,
     'setup_enabled' => false,

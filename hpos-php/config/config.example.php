@@ -10,6 +10,7 @@ return [
         'user'    => 'hpos_app',
         'pass'    => '',
         'charset' => 'utf8mb4',
+        'timezone' => '+05:30', // Keep MySQL in sync with PHP's Asia/Kolkata default.
     ],
 
     'session_hours' => 8,

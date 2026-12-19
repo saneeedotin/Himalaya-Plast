@@ -17,6 +17,18 @@
     <div><dt>When</dt><dd><?= e(fmt_dt($report['inspected_at'])) ?></dd></div>
   </dl>
   <?php if ($report['rework_notes']): ?><p class="notes"><?= nl2br(e($report['rework_notes'])) ?></p><?php endif; ?>
+  <?php if (!empty($report['replacement_number'])): ?>
+    <p>Replacement work order <?= e($report['replacement_number']) ?></p>
+  <?php elseif ($report['status']==='SCRAP' && !empty($report['scheduled']) && $report['is_owner'] && can('WorkOrders','create')): ?>
+    <form method="post" action="<?= e(url('/quality/'.$report['id'].'/replace')) ?>">
+      <?= App\Core\Csrf::field() ?>
+      <h2>Replace scrapped batch</h2>
+      <p>Return unused material first. This closes the scrapped run and reserves material for the original line quantity on the same machine and die.</p>
+      <?= field('start','Start date',date('Y-m-d'),['type'=>'date','required'=>true]) ?>
+      <?= field('end','End date',date('Y-m-d'),['type'=>'date','required'=>true]) ?>
+      <button class="btn btn-primary">Approve replacement run</button>
+    </form>
+  <?php endif; ?>
   <div class="form-actions">
     <?php if ($report['order_id'] && can('Dispatch')): ?><a class="btn" href="<?= e(url('/packing/'.$report['order_id'])) ?>">Review packing</a><?php endif; ?>
     <?php if ($report['job_card_id'] && can('QC','create')): ?><a class="btn" href="<?= e(url('/quality/new?batch='.rawurlencode($report['batch_number']))) ?>">Review batch</a><?php endif; ?>

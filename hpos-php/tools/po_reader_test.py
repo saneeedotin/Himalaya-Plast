@@ -4,6 +4,12 @@ from read_po import collection, parse
 
 
 class PurchaseOrders(unittest.TestCase):
+    def test_conflicting_amounts_never_suggest_payment(self):
+        for lines in ("Paid 300\nAmount Paid 400\nBalance Due 0", "Paid 1000\nBalance Due 200\nOutstanding 600"):
+            fields = collection(["Grand Total 1000\n" + lines], False)
+            self.assertTrue(fields["disputed"])
+            self.assertNotIn("received", fields)
+
     def test_collection(self):
         doc = "Tax Invoice\nInvoice No: BK-33\nInvoice Date: 01/12/2026\nDue Date: 20-Dec-2026\nSO-2026-00001\nGrand Total ₹ 1,18,000.00"
         fields = collection([doc], False)

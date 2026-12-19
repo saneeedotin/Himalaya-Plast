@@ -84,7 +84,8 @@ final class ServerCheck
         try {
             $names = $pdo->query("SELECT LOWER(routine_name) FROM information_schema.routines WHERE routine_schema = DATABASE() AND routine_type = 'PROCEDURE'")->fetchAll(\PDO::FETCH_COLUMN);
             $missing = array_diff(['sp_order_step', 'sp_release_order', 'sp_qc_daily_open', 'sp_packing_get', 'sp_packing_finish',
-                'sp_collection_list','sp_collection_save','sp_collection_upload','sp_collection_file','sp_collection_reminders'], $names);
+                'sp_check_booking','sp_replace_scrap','sp_shortage_draft','sp_note_transport','sp_push_record',
+                'sp_collection_page','sp_collection_lookup','sp_collection_archive','sp_collection_list','sp_collection_save','sp_collection_upload','sp_collection_file','sp_collection_reminders'], $names);
             $add('Stored procedures', count($names) > 50 && !$missing ? self::OK : self::FAIL,
                 count($names) . ' visible' . ($missing ? '. Missing ' . implode(', ', $missing) : ''));
         } catch (Throwable $e) {

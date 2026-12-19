@@ -142,9 +142,7 @@ final class NotificationController extends Controller
     private function runAlertsIfDue(): void
     {
         try {
-            if ((int) (Db::row('sp_alerts_run_if_due', [10])['ran'] ?? 0) === 1) {
-                Push::dispatchPending();
-            }
+            Db::row('sp_alerts_run_if_due', [10]);
         } catch (\Throwable) {
             // the page still works without a fresh check
         }

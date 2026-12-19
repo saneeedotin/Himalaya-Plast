@@ -16,6 +16,7 @@ __pycache__/
 /PO COPY*.pdf
 
 # Backups and logs
+/HPOS-backup-*.zip
 *.sql.gz
 backups/
 *.log

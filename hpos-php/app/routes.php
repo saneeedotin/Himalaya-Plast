@@ -191,6 +191,7 @@ $qc = new QualityController();
 $r->get('/quality', [$qc, 'index'], ['perm' => ['QC', 'read']]);
 $r->get('/quality/new', [$qc, 'create'], ['perm' => ['QC', 'create']]);
 $r->post('/quality', [$qc, 'store'], ['perm' => ['QC', 'create']]);
+$r->post('/quality/{id}/replace', [$qc, 'replace'], ['perm' => ['WorkOrders','create']]);
 $r->post('/quality/decision', [$qc, 'decide'], ['perm' => ['QC', 'create']]);
 // QC sheet setup and the machine board: registered before /quality/{id} too
 $qcSetup = new QcSetupController();
@@ -253,6 +254,7 @@ $collections = new App\Controllers\CollectionController();
 $r->get('/collections', [$collections, 'index'], ['perm' => ['Accounts', 'read']]);
 $r->get('/collections/review', [$collections, 'review'], ['perm' => ['Accounts', 'update']]);
 $r->get('/collections/{id}/original', [$collections, 'original'], ['perm' => ['Accounts', 'read']]);
+$r->post('/collections/{id}/archive', [$collections, 'archive'], ['perm' => ['Accounts', 'update']]);
 $r->post('/collections/upload', [$collections, 'upload'], ['perm' => ['Accounts', 'update']]);
 $r->post('/collections', [$collections, 'save'], ['perm' => ['Accounts', 'update']]);
 $inv = new InvoiceController();

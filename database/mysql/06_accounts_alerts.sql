@@ -33,7 +33,7 @@ BEGIN
     INTO v_lines, v_sub, v_tax, v_tot
     FROM sales_invoice_items WHERE sales_invoice_id = p_id;
 
-  IF v_lines > 0 THEN
+  IF v_lines > 0 AND EXISTS (SELECT 1 FROM sales_invoices WHERE id=p_id AND status='DRAFT') THEN
     SELECT c.gstin, si.status INTO v_gstin, v_status
       FROM sales_invoices si JOIN customers c ON c.id = si.customer_id WHERE si.id = p_id;
     SELECT setting_value INTO v_state FROM system_settings WHERE setting_key = 'company_state_code';
@@ -78,7 +78,7 @@ BEGIN
     INTO v_lines, v_sub, v_tax, v_tot
     FROM purchase_invoice_items WHERE purchase_invoice_id = p_id;
 
-  IF v_lines > 0 THEN
+  IF v_lines > 0 AND EXISTS (SELECT 1 FROM purchase_invoices WHERE id=p_id AND status='DRAFT') THEN
     SELECT s.gstin INTO v_gstin
       FROM purchase_invoices pi JOIN suppliers s ON s.id = pi.supplier_id WHERE pi.id = p_id;
     SELECT setting_value INTO v_state FROM system_settings WHERE setting_key = 'company_state_code';
@@ -227,12 +227,23 @@ END $$
 DROP PROCEDURE IF EXISTS sp_sales_invoice_cancel $$
 CREATE PROCEDURE sp_sales_invoice_cancel(IN p_actor CHAR(36), IN p_id CHAR(36))
 BEGIN
+  DECLARE current_state VARCHAR(20);
+  DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
   CALL sp_require_permission(p_actor, 'Accounts', 'delete');
-  IF EXISTS (SELECT 1 FROM payment_entries WHERE sales_invoice_id = p_id AND status = 'SUBMITTED') THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Invoice has payments; cancel the payments first';
+  START TRANSACTION;
+  SELECT status INTO current_state FROM sales_invoices WHERE id=p_id FOR UPDATE;
+  IF current_state IS NULL OR current_state='CANCELLED' THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Invoice not found or already cancelled';
   END IF;
-  UPDATE sales_invoices SET status = 'CANCELLED', outstanding = 0 WHERE id = p_id;
+  IF EXISTS (SELECT 1 FROM payment_entries WHERE sales_invoice_id=p_id AND status='SUBMITTED') THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Invoice has payments; cancel the payments first';
+  END IF;
+  IF EXISTS (SELECT 1 FROM credit_notes WHERE sales_invoice_id=p_id AND status='POSTED') THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Cancel the posted credit note first';
+  END IF;
+  UPDATE sales_invoices SET status='CANCELLED', outstanding=0 WHERE id=p_id;
   CALL sp_audit(p_actor, 'SALES_INVOICE_CANCELLED', NULL, JSON_OBJECT('invoiceId', p_id));
+  COMMIT;
 END $$
 
 -- =============================================================================
@@ -303,11 +314,23 @@ END $$
 DROP PROCEDURE IF EXISTS sp_purchase_invoice_cancel $$
 CREATE PROCEDURE sp_purchase_invoice_cancel(IN p_actor CHAR(36), IN p_id CHAR(36))
 BEGIN
+  DECLARE current_state VARCHAR(20);
+  DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
   CALL sp_require_permission(p_actor, 'Accounts', 'delete');
-  IF EXISTS (SELECT 1 FROM payment_entries WHERE purchase_invoice_id = p_id AND status = 'SUBMITTED') THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Invoice has payments; cancel the payments first';
+  START TRANSACTION;
+  SELECT status INTO current_state FROM purchase_invoices WHERE id=p_id FOR UPDATE;
+  IF current_state IS NULL OR current_state='CANCELLED' THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Invoice not found or already cancelled';
   END IF;
-  UPDATE purchase_invoices SET status = 'CANCELLED', outstanding = 0 WHERE id = p_id;
+  IF EXISTS (SELECT 1 FROM payment_entries WHERE purchase_invoice_id=p_id AND status='SUBMITTED') THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Invoice has payments; cancel the payments first';
+  END IF;
+  IF EXISTS (SELECT 1 FROM credit_notes WHERE purchase_invoice_id=p_id AND status='POSTED') THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Cancel the posted credit note first';
+  END IF;
+  UPDATE purchase_invoices SET status='CANCELLED', outstanding=0 WHERE id=p_id;
+  CALL sp_audit(p_actor, 'PURCHASE_INVOICE_CANCELLED', NULL, JSON_OBJECT('invoiceId', p_id));
+  COMMIT;
 END $$
 
 -- =============================================================================
@@ -427,6 +450,8 @@ BEGIN
   CALL sp_require_permission(p_actor, 'Accounts', 'delete');
   START TRANSACTION;
     SELECT sales_invoice_id, purchase_invoice_id INTO v_si, v_pi FROM payment_entries WHERE id = p_id FOR UPDATE;
+    IF v_si IS NOT NULL THEN SELECT id INTO v_si FROM sales_invoices WHERE id=v_si FOR UPDATE; END IF;
+    IF v_pi IS NOT NULL THEN SELECT id INTO v_pi FROM purchase_invoices WHERE id=v_pi FOR UPDATE; END IF;
     UPDATE payment_entries SET status = 'CANCELLED' WHERE id = p_id AND status <> 'CANCELLED';
     IF v_si IS NOT NULL THEN CALL sp_recalc_sales_invoice(v_si); END IF;
     IF v_pi IS NOT NULL THEN CALL sp_recalc_purchase_invoice(v_pi); END IF;
@@ -773,11 +798,27 @@ BEGIN
   SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = p_actor ORDER BY created_at;
 END $$
 
+CREATE TABLE IF NOT EXISTS push_delivered (
+ notification_id CHAR(36) NOT NULL,
+ subscription_id CHAR(36) NOT NULL,
+ PRIMARY KEY(notification_id,subscription_id),
+ FOREIGN KEY(notification_id) REFERENCES notifications(id) ON DELETE CASCADE,
+ FOREIGN KEY(subscription_id) REFERENCES push_subscriptions(id) ON DELETE CASCADE
+) ENGINE=InnoDB $$
+
+DROP PROCEDURE IF EXISTS sp_push_record $$
+CREATE PROCEDURE sp_push_record(IN nid CHAR(36),IN sid CHAR(36))
+BEGIN
+ INSERT INTO push_delivered SELECT n.id,s.id FROM notifications n JOIN push_subscriptions s ON s.id=sid
+ WHERE n.id=nid ON DUPLICATE KEY UPDATE subscription_id=sid;
+END $$
+
 -- Notifications whose push has not gone out yet (anything older than a day is dropped, not sent late)
 DROP PROCEDURE IF EXISTS sp_push_pending $$
 CREATE PROCEDURE sp_push_pending(IN p_limit INT)
 BEGIN
   UPDATE notifications SET push_state = 1 WHERE push_state = 0 AND (status = 'RESOLVED' OR created_at < NOW(3) - INTERVAL 1 DAY);
+  DELETE d FROM push_delivered d JOIN notifications n ON n.id=d.notification_id WHERE n.push_state=1;
   SET p_limit = IFNULL(p_limit, 20);
   SELECT id, title, message, priority, action_url FROM notifications
    WHERE push_state = 0 ORDER BY created_at ASC LIMIT p_limit;
@@ -791,7 +832,7 @@ BEGIN
     FROM notifications n
     JOIN push_subscriptions s ON 1 = 1
     JOIN users u ON u.id = s.user_id AND u.is_active = 1
-   WHERE n.id = p_notification_id AND fn_notif_visible(s.user_id, n.audience) = 1
+   WHERE n.id = p_notification_id AND NOT EXISTS(SELECT 1 FROM push_delivered d WHERE d.notification_id=n.id AND d.subscription_id=s.id) AND fn_notif_visible(s.user_id, n.audience) = 1
      AND NOT EXISTS (SELECT 1 FROM notification_reads r WHERE r.notification_id = n.id AND r.user_id = s.user_id);
 END $$
 

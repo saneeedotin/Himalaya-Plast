@@ -96,7 +96,11 @@ DROP PROCEDURE IF EXISTS sp_qc_report $$
 CREATE PROCEDURE sp_qc_report(IN p_actor CHAR(36),IN p_id CHAR(36))
 BEGIN
   CALL sp_require_permission(p_actor,'QC','read');
-  SELECT q.*,d.batch_id,COALESCE(d.carton_serial,x.carton_serial) AS carton_serial,d.measurements,d.previous_id,pc.printed_ref,s.sheet_number,
+  SELECT EXISTS(SELECT 1 FROM workflow_owner WHERE user_id=p_actor) AS is_owner,
+    (SELECT rw.work_order_number FROM replacement_runs x JOIN work_orders rw ON rw.id=x.replacement_wo
+      WHERE x.report_id=q.id) AS replacement_number,
+    EXISTS(SELECT 1 FROM v_released_work z WHERE z.work_order_id=w.work_order_id) AS scheduled,
+    q.*,d.batch_id,COALESCE(d.carton_serial,x.carton_serial) AS carton_serial,d.measurements,d.previous_id,pc.printed_ref,s.sheet_number,
     s.id AS sheet_id,sr.sr_no,x.serial_no,x.supervisor,sr.is_void,w.work_order_number,w.workstation_code,o.order_number,o.id AS order_id,
     old.report_number AS previous_number FROM quality_inspections q
     LEFT JOIN qc_decisions d ON d.report_id=q.id LEFT JOIN quality_inspections old ON old.id=d.previous_id
@@ -308,5 +312,64 @@ BEGIN
     WHERE d.sheet_row_id=OLD.id AND b.verdict='PASS') THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Place the batch on QC hold before voiding the approved reading.';
   END IF;
+END $$
+DELIMITER ;
+
+DELIMITER $$
+DROP PROCEDURE IF EXISTS sp_replace_scrap $$
+CREATE PROCEDURE sp_replace_scrap(IN actor CHAR(36),IN report CHAR(36),IN starts_on DATE,IN ends_on DATE)
+BEGIN
+ DECLARE old_wo, new_wo, job, station, tool, ord, line_key CHAR(36);
+ DECLARE doc_no VARCHAR(60);
+ DECLARE locked INT;
+ DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
+ CALL sp_require_permission(actor,'WorkOrders','create');
+ CALL sp_require_permission(actor,'QC','read');
+ SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
+ START TRANSACTION;
+ IF NOT EXISTS(SELECT 1 FROM workflow_owner WHERE user_id=actor FOR UPDATE) THEN
+   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Only the workflow owner can replace a batch';
+ END IF;
+ SELECT w.id,j.id,j.workstation_id,j.die_id,w.sales_order_id,z.line_id
+ INTO old_wo,job,station,tool,ord,line_key
+ FROM quality_inspections q JOIN qc_decisions d ON d.report_id=q.id
+ JOIN job_cards j ON j.id=q.job_card_id JOIN work_orders w ON w.id=j.work_order_id
+ JOIN sales_orders o ON o.id=w.sales_order_id JOIN v_released_work z ON z.work_order_id=w.id
+ WHERE q.id=report AND q.status='SCRAP' AND q.batch_number=w.fg_batch_number
+ AND o.status IN ('IN_PRODUCTION','READY_TO_DISPATCH','CONFIRMED') FOR UPDATE;
+ IF old_wo IS NULL OR EXISTS(SELECT 1 FROM replacement_runs WHERE previous_wo=old_wo) THEN
+   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Only an unreplaced scrapped scheduled batch on an open order can be replaced';
+ END IF;
+ IF EXISTS(SELECT 1 FROM v_run_lots WHERE job_id=job AND held>0) THEN
+   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Return unused lots before replacing this run';
+ END IF;
+ UPDATE job_cards SET status='COMPLETED',completed_at=COALESCE(completed_at,NOW(3)) WHERE id=job;
+ UPDATE work_orders SET status='CANCELLED',end_date=COALESCE(end_date,NOW(3)) WHERE id=old_wo;
+ CALL sp_check_booking(job,station,tool,starts_on,ends_on);
+ UPDATE workstations SET status='IDLE' WHERE id=station AND status='RUNNING'
+   AND NOT EXISTS(SELECT 1 FROM job_cards WHERE workstation_id=station AND status='ACTIVE');
+ SELECT COUNT(*) INTO locked FROM items WHERE id IN (SELECT item_id FROM v_run_need WHERE job_id=job) FOR UPDATE;
+ IF locked=0 OR EXISTS(SELECT 1 FROM v_run_need n JOIN v_inventory_status v ON v.item_id=n.item_id
+    WHERE n.job_id=job AND n.prior_requirement>v.available_stock) THEN
+   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Receive the additional raw materials before replacing this run';
+ END IF;
+ -- The unused part of the original reservation stays in place.
+ UPDATE stock_reservations r JOIN v_run_need n ON n.item_id=r.item_id AND n.job_id=job
+ SET r.quantity=r.quantity+n.prior_requirement WHERE r.sales_order_id=ord AND r.status='RESERVED';
+ INSERT INTO stock_reservations(item_id,sales_order_id,quantity,status)
+ SELECT n.item_id,ord,n.prior_requirement,'RESERVED' FROM v_run_need n
+ WHERE n.job_id=job AND n.prior_requirement>0 AND NOT EXISTS(
+   SELECT 1 FROM stock_reservations r WHERE r.sales_order_id=ord AND r.item_id=n.item_id AND r.status='RESERVED');
+ SET new_wo=UUID();
+ CALL sp_next_doc_no('PROD-WO',doc_no);
+ INSERT INTO work_orders(id,work_order_number,sales_order_id,fg_item_id,planned_qty,status)
+ SELECT new_wo,doc_no,ord,fg_item_id,planned_qty,'PENDING' FROM work_orders WHERE id=old_wo;
+ INSERT INTO replacement_runs VALUES(report,old_wo,new_wo,line_key);
+ INSERT INTO job_cards(work_order_id,workstation_id,die_id,planned_start,planned_end)
+ VALUES(new_wo,station,tool,starts_on,ends_on);
+ UPDATE sales_orders SET status='IN_PRODUCTION' WHERE id=ord;
+ INSERT INTO order_events(order_id,actor_id,action,detail,snapshot)
+ VALUES(ord,actor,'Replacement approved',doc_no,JSON_OBJECT('scrapReport',report,'original',old_wo,'replacement',new_wo));
+ COMMIT;
 END $$
 DELIMITER ;

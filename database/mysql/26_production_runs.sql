@@ -59,10 +59,17 @@ JOIN JSON_TABLE(s.recipe,'$.ingredients.*' COLUMNS(
 JOIN items i ON i.id=(j.material COLLATE utf8mb4_unicode_ci)
 GROUP BY w.id,w.sales_order_id,w.planned_qty,i.id;
 
-CREATE OR REPLACE VIEW v_run_targets AS
+CREATE OR REPLACE VIEW v_original_targets AS
 SELECT t.*,ROUND(cumulative,3)-ROUND(cumulative-per_m*planned_qty,3) AS target
 FROM (SELECT r.*,SUM(per_m*planned_qty) OVER(PARTITION BY sales_order_id,item_id ORDER BY wo) AS cumulative
   FROM v_run_recipe r) t;
+
+CREATE OR REPLACE VIEW v_run_targets AS
+SELECT * FROM v_original_targets
+UNION ALL
+SELECT x.replacement_wo,t.sales_order_id,t.planned_qty,t.item_id,t.per_m,t.cumulative,t.target
+FROM replacement_runs x JOIN production_slots s ON s.line_id=x.line_id
+JOIN v_original_targets t ON t.wo=s.work_order_id;
 
 CREATE OR REPLACE VIEW v_run_need AS
 SELECT j.id AS job_id,t.item_id,t.target,t.planned_qty,j.good_qty,
@@ -96,7 +103,7 @@ SELECT c.*,s.line_id,w.fg_batch_number,b.id AS batch_id,o.order_number,j.planned
  (SELECT COUNT(*) FROM job_card_steps WHERE job_card_id=c.job_card_id) AS steps,
  (SELECT COUNT(*) FROM v_run_need WHERE job_id=c.job_card_id AND to_issue>0 AND held=0) AS missing
 FROM v_job_card_live c JOIN job_cards j ON j.id=c.job_card_id JOIN work_orders w ON w.id=c.work_order_id
-LEFT JOIN sales_orders o ON o.id=w.sales_order_id LEFT JOIN production_slots s ON s.work_order_id=w.id
+LEFT JOIN sales_orders o ON o.id=w.sales_order_id LEFT JOIN v_released_work s ON s.work_order_id=w.id
 LEFT JOIN batches b ON b.batch_number=w.fg_batch_number AND b.item_id=w.fg_item_id
 LEFT JOIN (SELECT job_id,SUM(void_at IS NULL) AS cartons,SUM(IF(void_at IS NULL,metres,0)) AS metres,
  SUM(IF(void_at IS NULL,weight_kg,0)) AS weight,COUNT(*)+COUNT(void_at) AS revision
@@ -169,7 +176,7 @@ BEGIN
   SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
   START TRANSACTION;
   SELECT j.workstation_id,j.status,w.sales_order_id INTO v_ws,v_status,v_order
-    FROM job_cards j JOIN work_orders w ON w.id=j.work_order_id JOIN production_slots s ON s.work_order_id=w.id
+    FROM job_cards j JOIN work_orders w ON w.id=j.work_order_id JOIN v_released_work s ON s.work_order_id=w.id
     WHERE j.id=p_job FOR UPDATE;
   SELECT code INTO v_code FROM items WHERE id=p_item FOR UPDATE;
   SELECT moves,to_issue INTO v_moves,v_left FROM v_run_need WHERE job_id=p_job AND item_id=p_item;
@@ -177,7 +184,7 @@ BEGIN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Check the released job and material. Reload the current balance.';
   END IF;
   IF p_kind='ISSUE' THEN
-    IF v_status='COMPLETED' OR NOT EXISTS(SELECT 1 FROM sales_orders WHERE id=v_order AND status IN ('CONFIRMED','IN_PRODUCTION') FOR UPDATE)
+    IF v_status='COMPLETED' OR NOT EXISTS(SELECT 1 FROM sales_orders WHERE id=v_order AND status IN ('CONFIRMED','IN_PRODUCTION','READY_TO_DISPATCH') FOR UPDATE)
       OR p_qty>v_left THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Issue only the remaining requirement for an open job.'; END IF;
     SELECT physical_stock-COALESCE((SELECT SUM(IF(kind='ISSUE',qty,-qty)) FROM machine_stock_moves WHERE item_id=p_item),0)
       INTO v_store FROM v_stock_balance WHERE item_id=p_item;

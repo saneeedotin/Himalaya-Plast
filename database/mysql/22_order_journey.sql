@@ -137,6 +137,10 @@ BEGIN
       IF EXISTS(SELECT 1 FROM customer_pos WHERE customer_id=v_customer AND po_number=p_ref AND order_id<>p_id) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='This customer PO is already linked to another order.';
       END IF;
+      IF p_file IS NULL AND EXISTS(SELECT 1 FROM customer_pos WHERE order_id=p_id AND file_id IS NOT NULL
+          AND (po_number<>p_ref OR po_date<>p_date OR customer_id<>v_customer)) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Attach the revised customer PO and verify it before changing these details.';
+      END IF;
       IF v_revision=0 THEN
         INSERT INTO customer_pos(order_id,customer_id,po_number,po_date,file_id) VALUES(p_id,v_customer,p_ref,p_date,p_file);
       ELSE

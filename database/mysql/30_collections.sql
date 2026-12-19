@@ -126,3 +126,65 @@ BEGIN
  COMMIT;
 END $$
 DELIMITER ;
+
+CREATE TABLE IF NOT EXISTS collection_archive (
+ file_id CHAR(36) PRIMARY KEY,
+ archived_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ FOREIGN KEY(file_id) REFERENCES collection_files(id)
+) ENGINE=InnoDB;
+DELIMITER $$
+DROP PROCEDURE IF EXISTS sp_collection_archive $$
+CREATE PROCEDURE sp_collection_archive(IN a CHAR(36), IN fid CHAR(36), IN hide BOOLEAN)
+BEGIN
+ CALL sp_require_permission(a,'Accounts','update');
+ IF NOT EXISTS(SELECT 1 FROM collection_files f JOIN workflow_owner o ON o.user_id=f.actor
+   WHERE f.actor=a AND f.id=fid AND NOT EXISTS(SELECT 1 FROM collection_history h WHERE h.file_id=f.id)) THEN
+   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Only your unlinked uploads can be archived';
+ END IF;
+ IF hide THEN INSERT IGNORE INTO collection_archive(file_id) VALUES(fid);
+ ELSE DELETE FROM collection_archive WHERE file_id=fid; END IF;
+END $$
+
+DROP PROCEDURE IF EXISTS sp_collection_page $$
+CREATE PROCEDURE sp_collection_page(IN a CHAR(36),IN tab_name VARCHAR(16),IN skip_rows INT,IN archived BOOLEAN,IN file_skip INT)
+BEGIN
+ CALL sp_require_permission(a,'Accounts','read');
+ SELECT q.* FROM v_collection_queue q
+ WHERE CASE tab_name WHEN 'missing' THEN entry_id IS NULL WHEN 'unknown' THEN state='Unverified'
+ WHEN 'due' THEN days_late=0 WHEN 'late' THEN days_late>0 WHEN 'partial' THEN state='Part paid'
+ WHEN 'paid' THEN state='Paid' ELSE TRUE END
+ ORDER BY (state='Paid'),days_late DESC,order_number,entry_id LIMIT skip_rows,50;
+ SELECT EXISTS(SELECT 1 FROM workflow_owner WHERE user_id=a) AS is_owner,
+ COUNT(*) AS total_rows,COUNT(IF(entry_id IS NULL,1,NULL)) AS missing,COUNT(IF(state='Unverified',1,NULL)) AS unverified,
+ COUNT(IF(days_late=0,1,NULL)) AS due,COUNT(IF(days_late>0,1,NULL)) AS late,
+ COUNT(IF(state='Part paid',1,NULL)) AS partial_count,COUNT(IF(state='Paid',1,NULL)) AS paid_count,
+ COALESCE(SUM(balance),0) AS outstanding,COALESCE(SUM(IF(days_late>0,balance,0)),0) AS overdue
+ FROM v_collection_queue;
+ SELECT f.id,f.filename,f.created_at,OCTET_LENGTH(f.content) AS bytes
+ FROM collection_files f LEFT JOIN collection_archive x ON x.file_id=f.id
+ WHERE f.actor=a AND (x.file_id IS NOT NULL)=archived AND NOT EXISTS(SELECT 1 FROM collection_history h WHERE h.file_id=f.id)
+ ORDER BY f.created_at DESC,f.id LIMIT file_skip,21;
+ SELECT SUM(data_length+index_length) AS storage_bytes FROM information_schema.tables
+ WHERE table_schema=DATABASE() AND table_name IN ('customer_po_files','purchase_receipt_photos','collection_files')
+ AND EXISTS(SELECT 1 FROM workflow_owner WHERE user_id=a);
+END $$
+
+DROP PROCEDURE IF EXISTS sp_collection_lookup $$
+CREATE PROCEDURE sp_collection_lookup(IN a CHAR(36),IN ord CHAR(36),IN eid BIGINT UNSIGNED,IN term VARCHAR(120),IN doc JSON)
+BEGIN
+ CALL sp_require_permission(a,'Accounts','update');
+ IF NOT EXISTS(SELECT 1 FROM workflow_owner WHERE user_id=a) THEN
+   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Forbidden: only the owner may review payments';
+ END IF;
+ SELECT q.* FROM v_collection_queue q WHERE q.id=ord OR q.entry_id=eid
+ OR (term<>'' AND (LOCATE(term,q.order_number)>0 OR LOCATE(term,q.customer_name)>0 OR LOCATE(term,q.invoice_no)>0 OR LOCATE(term,q.po_number)>0))
+ OR (term='' AND (ord IS NULL AND eid IS NULL))
+ ORDER BY COALESCE(q.entry_id=eid,0) DESC,COALESCE(q.id=ord,0) DESC,q.order_number DESC,q.entry_id LIMIT 50;
+ SELECT q.* FROM v_collection_queue q WHERE
+ q.order_number=NULLIF(doc->>'$.order','') COLLATE utf8mb4_unicode_ci
+ OR q.po_number=NULLIF(doc->>'$.po','') COLLATE utf8mb4_unicode_ci
+ OR FIND_IN_SET(NULLIF(doc->>'$.note','') COLLATE utf8mb4_unicode_ci,q.notes)
+ OR q.invoice_no=NULLIF(doc->>'$.invoice_no','') COLLATE utf8mb4_unicode_ci
+ LIMIT 51;
+END $$
+DELIMITER ;

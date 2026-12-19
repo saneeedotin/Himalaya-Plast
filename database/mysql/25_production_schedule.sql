@@ -17,6 +17,21 @@ CREATE TABLE IF NOT EXISTS production_slots (
   CHECK(end_day>=start_day)
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS replacement_runs (
+  report_id CHAR(36) PRIMARY KEY,
+  previous_wo CHAR(36) NOT NULL UNIQUE,
+  replacement_wo CHAR(36) NOT NULL UNIQUE,
+  line_id CHAR(36) NOT NULL,
+  FOREIGN KEY(report_id) REFERENCES quality_inspections(id),
+  FOREIGN KEY(previous_wo) REFERENCES work_orders(id),
+  FOREIGN KEY(replacement_wo) REFERENCES work_orders(id),
+  FOREIGN KEY(line_id) REFERENCES production_slots(line_id)
+) ENGINE=InnoDB;
+
+CREATE OR REPLACE VIEW v_released_work AS
+SELECT work_order_id,line_id FROM production_slots WHERE work_order_id IS NOT NULL
+UNION ALL SELECT replacement_wo,line_id FROM replacement_runs;
+
 CREATE TABLE IF NOT EXISTS shortage_orders (
   po_id CHAR(36) PRIMARY KEY,
   order_id CHAR(36) NOT NULL,
@@ -31,11 +46,11 @@ FROM v_default_bom b JOIN bom_items bi ON bi.bom_id=b.id
 GROUP BY b.id,b.fg_item_id,b.output_qty,b.scrap_factor;
 
 CREATE OR REPLACE VIEW v_schedule_busy AS
-SELECT l.sales_order_id AS proposed_order,s.machine_id,s.die_id,s.start_day,s.end_day,o.order_number AS ref
+SELECT NULL AS job_id,l.sales_order_id AS proposed_order,s.machine_id,s.die_id,s.start_day,s.end_day,o.order_number AS ref
 FROM production_slots s JOIN sales_order_items l ON l.id=s.line_id JOIN sales_orders o ON o.id=l.sales_order_id
 WHERE o.status='PLANNED' AND s.work_order_id IS NULL
 UNION ALL
-SELECT NULL,j.workstation_id,j.die_id,
+SELECT j.id,NULL,j.workstation_id,j.die_id,
        IF(j.status='ACTIVE',LEAST(CURDATE(),IFNULL(j.planned_start,CURDATE())),j.planned_start),
        IF(j.status='ACTIVE' AND (j.planned_end IS NULL OR j.planned_end<CURDATE()),'9999-12-31',j.planned_end),
        w.work_order_number
@@ -119,6 +134,11 @@ BEGIN
     WHERE l.sales_order_id=p_id ORDER BY s.start_day;
   SELECT po.id,po.po_number,po.status FROM shortage_orders s JOIN purchase_orders po ON po.id=s.po_id
     WHERE s.order_id=p_id AND fn_can(p_actor,'PurchaseOrders','read');
+  SELECT i.code,s.name AS supplier FROM v_schedule_material m JOIN items i ON i.id=m.rm_item_id
+    LEFT JOIN suppliers s ON i.preferred_supplier_id=s.id AND s.status='ACTIVE'
+    WHERE m.sales_order_id=p_id AND m.buy_qty>0 AND fn_can(p_actor,'PurchaseOrders','create');
+  SELECT id,name FROM suppliers WHERE status='ACTIVE' AND fn_can(p_actor,'PurchaseOrders','create')
+    AND EXISTS(SELECT 1 FROM v_schedule_material m WHERE m.sales_order_id=p_id AND m.buy_qty>0) ORDER BY name;
 END $$
 
 DROP PROCEDURE IF EXISTS sp_schedule_detail $$

@@ -146,10 +146,10 @@ final class OrderController extends Controller
             redirect('/orders/' . $doc['order_id']);
         }
         [$source, $quotedLines] = Db::call('sp_order_quote', [$this->uid(), $p['id']]);
-        [$schedule,$slots,$purchases] = Db::call('sp_order_schedule', [$this->uid(),$p['id']]);
+        [$schedule,$slots,$purchases,$needs,$vendors] = Db::call('sp_order_schedule', [$this->uid(),$p['id']]);
         $this->render('orders/show', [
             'collections'=>can('Accounts') ? Db::rows('sp_collection_list', [$this->uid(),$p['id']]) : [],
-            'schedule'=>$schedule[0] ?? null, 'slots'=>$slots, 'purchases'=>$purchases,
+            'schedule'=>$schedule[0] ?? null, 'slots'=>$slots, 'purchases'=>$purchases,'needs'=>$needs,'vendors'=>$vendors,
             'po' => $journey[0][0],
             'sourceQuote' => $source[0] ?? null,
             'quotedLines' => $quotedLines,
@@ -262,7 +262,7 @@ final class OrderController extends Controller
     /** Draft purchase order for whatever raw material the order is short of. */
     public function shortagePo(array $p): void
     {
-        $poId = (string) Db::callOut('sp_po_create_for_shortage', [$this->uid(), $p['id']])[0];
+        $poId = (string) Db::callOut('sp_shortage_draft', [$this->uid(), $p['id'],$this->nul('supplier')])[0];
         $po = can('PurchaseOrders', 'read') ? Db::row('sp_po_get', [$this->uid(), $poId]) : null;
         Flash::success('Draft purchase order ' . ($po['po_number'] ?? '') . ' created for the shortage.');
         redirect('/orders/' . $p['id']);

@@ -51,23 +51,7 @@ if (PHP_SAPI !== 'cli') {
     session_start();
 }
 
-// Web Push: once a request that changes data has answered, send what it raised (an order confirmed, a machine
-// stopped, a QC reject...). Cheap when nobody has turned push on, and it never changes the response.
-if (PHP_SAPI !== 'cli' && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
-    register_shutdown_function(static function (): void {
-        if (function_exists('fastcgi_finish_request')) {
-            @fastcgi_finish_request();
-        }
-        ignore_user_abort(true);
-        @set_time_limit(30);
-        try {
-            App\Core\Push::dispatchPending(10);
-        } catch (Throwable) {
-            // nothing to do: the next request or the cron job tries again
-        }
-    });
-}
-
+// Delivery runs in tools/cron.php so slow push services cannot block requests.
 set_exception_handler(static function (Throwable $e): void {
     error_log('[hpos] ' . get_class($e) . ': ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
     if (PHP_SAPI === 'cli') {

@@ -104,7 +104,13 @@ $owner = $po['owner_name'] ?: 'the designated owner';
     <?php elseif ($hasDeficit || !empty($schedule['short_count'])): ?>
       <p>There is not enough raw material to start production after earlier plans. Check reservations and incoming deliveries.</p>
       <?php if (!empty($schedule['buy_count']) && can('PurchaseOrders','create')): ?>
-        <?= action_form("/orders/$id/shortage-po",'Create purchase order for the shortage','Create a draft for the uncovered materials? Review the supplier and rates before submitting.') ?>
+        <form method="post" action="<?= e(url("/orders/$id/shortage-po")) ?>">
+          <?= App\Core\Csrf::field() ?>
+          <?php foreach ($needs as $need): ?><p><?= e($need['code'].' · '.($need['supplier'] ?? 'No active preference — check supplier')) ?></p><?php endforeach; ?>
+          <p>Each draft includes materials for the selected supplier and any without an active preference. Repeat for other suppliers.</p>
+          <?= select_field('supplier','Supplier','',array_column($vendors,'name','id'),['required'=>true,'blank'=>'Select supplier']) ?>
+          <button class="btn">Create purchase order for the shortage</button>
+        </form>
       <?php endif; ?>
     <?php elseif ($canUpdate): ?>
       <p><?= pill('Covered from stock','ok') ?></p>

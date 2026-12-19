@@ -79,20 +79,7 @@ BEGIN
   COMMIT;
 END $$
 
-DROP PROCEDURE IF EXISTS sp_po_set_status $$
-CREATE PROCEDURE sp_po_set_status(IN p_actor CHAR(36), IN p_id CHAR(36), IN p_status VARCHAR(20))
-BEGIN
-  CALL sp_require_permission(p_actor, 'PurchaseOrders', 'update');
-  IF p_status NOT IN ('DRAFT','SUBMITTED','PARTIAL','RECEIVED','CLOSED') THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Invalid purchase order status';
-  END IF;
-  -- stock only arrives through sp_po_receive / sp_grn_submit
-  IF p_status = 'RECEIVED' THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Use the Receive action to book stock into the warehouse';
-  END IF;
-  UPDATE purchase_orders SET status = p_status WHERE id = p_id;
-END $$
-
+-- Current purchase status and receipt submission routines live in 21_meeting_workflows.sql.
 DROP PROCEDURE IF EXISTS sp_po_delete $$
 CREATE PROCEDURE sp_po_delete(IN p_actor CHAR(36), IN p_id CHAR(36))
 BEGIN
@@ -183,56 +170,6 @@ BEGIN
     VALUES (p_out_id, v_no, p_po_id, v_supplier, IFNULL(p_receipt_date, NOW(3)), p_notes, 'DRAFT');
     INSERT INTO purchase_receipt_items (purchase_receipt_id, item_id, qty, rate)
     SELECT p_out_id, item_id, qty, rate FROM purchase_order_items WHERE purchase_order_id = p_po_id;
-  COMMIT;
-END $$
-
-DROP PROCEDURE IF EXISTS sp_grn_submit $$
-CREATE PROCEDURE sp_grn_submit(IN p_actor CHAR(36), IN p_grn_id CHAR(36))
-BEGIN
-  DECLARE v_status VARCHAR(20);
-  DECLARE v_no     VARCHAR(40);
-  DECLARE v_po     CHAR(36);
-  DECLARE v_line   CHAR(36);
-  DECLARE v_item   CHAR(36);
-  DECLARE v_qty    DECIMAL(16,3);
-  DECLARE v_uom    VARCHAR(20);
-  DECLARE v_batch  CHAR(36);
-  DECLARE v_n      INT DEFAULT 0;
-  DECLARE v_done   TINYINT DEFAULT 0;
-  DECLARE cur CURSOR FOR
-    SELECT pri.id, pri.item_id, pri.qty, i.uom
-      FROM purchase_receipt_items pri JOIN items i ON i.id = pri.item_id
-     WHERE pri.purchase_receipt_id = p_grn_id;
-  DECLARE CONTINUE HANDLER FOR NOT FOUND SET v_done = 1;
-  DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
-
-  CALL sp_require_permission(p_actor, 'PurchaseOrders', 'update');
-
-  START TRANSACTION;
-    SELECT status, receipt_number, purchase_order_id INTO v_status, v_no, v_po
-      FROM purchase_receipts WHERE id = p_grn_id FOR UPDATE;
-    IF v_status IS NULL OR v_status <> 'DRAFT' THEN
-      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Invalid receipt or already submitted';
-    END IF;
-
-    SET v_done = 0;
-    OPEN cur;
-    grn_loop: LOOP
-      FETCH cur INTO v_line, v_item, v_qty, v_uom;
-      IF v_done = 1 THEN LEAVE grn_loop; END IF;
-      SET v_n = v_n + 1;
-      SET v_batch = UUID();
-      INSERT INTO batches (id, batch_number, item_id, quantity, uom, source)
-      VALUES (v_batch, CONCAT('BATCH-', v_no, '-', LPAD(v_n, 2, '0')), v_item, v_qty, v_uom, 'PURCHASE');
-      UPDATE purchase_receipt_items SET batch_id = v_batch WHERE id = v_line;
-      INSERT INTO stock_ledger_entries (item_id, batch_id, warehouse, quantity, movement_type, reference_id, notes)
-      VALUES (v_item, v_batch, 'MAIN', v_qty, 'RECEIPT', p_grn_id, CONCAT('Purchase Receipt: ', v_no));
-    END LOOP;
-    CLOSE cur;
-
-    UPDATE purchase_receipts SET status = 'SUBMITTED' WHERE id = p_grn_id;
-    UPDATE purchase_orders SET status = 'CLOSED' WHERE id = v_po;
-    CALL sp_audit(p_actor, 'GRN_SUBMITTED', NULL, JSON_OBJECT('receiptId', p_grn_id));
   COMMIT;
 END $$
 
@@ -611,7 +548,9 @@ BEGIN
         UPDATE sales_orders SET status = 'DISPATCHED'
          WHERE id = v_so AND status IN ('IN_PRODUCTION','READY_TO_DISPATCH','DISPATCH_PREP','CONFIRMED','APPROVED');
       ELSEIF NOT EXISTS(SELECT 1 FROM delivery_notes WHERE sales_order_id=v_so AND status='DRAFT') THEN
-        UPDATE sales_orders SET status='READY_TO_DISPATCH' WHERE id=v_so AND status='DISPATCH_PREP';
+        UPDATE sales_orders SET status=IF(EXISTS(
+          SELECT 1 FROM work_orders w JOIN v_released_work z ON z.work_order_id=w.id WHERE w.sales_order_id=v_so AND w.status IN ('PENDING','IN_PROGRESS')
+        ),'IN_PRODUCTION','READY_TO_DISPATCH') WHERE id=v_so AND status='DISPATCH_PREP';
       END IF;
     END IF;
   COMMIT;

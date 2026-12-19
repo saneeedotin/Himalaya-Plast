@@ -50,6 +50,27 @@ BEGIN
   SELECT id, code, name, status FROM workstations ORDER BY code;
 END $$
 
+DROP PROCEDURE IF EXISTS sp_check_booking $$
+CREATE PROCEDURE sp_check_booking(IN p_job CHAR(36),IN p_machine CHAR(36),IN p_die CHAR(36),IN p_start DATE,IN p_end DATE)
+BEGIN
+ DECLARE locked INT;
+ SELECT COUNT(*) INTO locked FROM workstations WHERE id=p_machine AND status<>'MAINTENANCE' FOR UPDATE;
+ IF locked=0 OR EXISTS(SELECT 1 FROM downtime_logs WHERE workstation_id=p_machine AND end_time IS NULL) THEN
+   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Machine unavailable';
+ END IF;
+ IF p_die IS NOT NULL THEN
+   SELECT COUNT(*) INTO locked FROM dies WHERE id=p_die AND status='ACTIVE' FOR UPDATE;
+   IF locked=0 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Die unavailable'; END IF;
+ END IF;
+ IF p_start IS NULL OR p_end IS NULL OR p_end<p_start OR p_end<CURDATE() OR DATEDIFF(p_end,p_start)>120
+ OR EXISTS(SELECT 1 FROM v_schedule_busy b WHERE NOT (b.job_id <=> p_job)
+    AND (b.machine_id=p_machine OR b.die_id=p_die) AND b.start_day<=p_end AND b.end_day>=p_start
+    AND (b.proposed_order IS NOT NULL OR EXISTS(SELECT 1 FROM job_cards j JOIN v_released_work z
+       ON z.work_order_id=j.work_order_id WHERE j.id IN (b.job_id,p_job)))) THEN
+   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Check dates. Machine or die already booked or dates invalid.';
+ END IF;
+END $$
+
 -- Gives a job card its planned dates, and optionally another machine (only while it is still queued).
 -- Returns the other jobs on that machine that overlap, so the page can warn; the plan is saved either way.
 DROP PROCEDURE IF EXISTS sp_job_card_plan $$
@@ -62,7 +83,9 @@ BEGIN
   IF p_start IS NULL OR p_end IS NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Give both a start and an end date'; END IF;
   IF p_end < p_start THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'The end date cannot be before the start date'; END IF;
   IF DATEDIFF(p_end, p_start) > 120 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'A job can be planned for up to 120 days'; END IF;
-  SELECT status, workstation_id INTO v_status, v_ws FROM job_cards WHERE id = p_job_card_id;
+  SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
+  START TRANSACTION;
+  SELECT status, workstation_id INTO v_status, v_ws FROM job_cards WHERE id = p_job_card_id FOR UPDATE;
   IF v_status IS NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Job card not found'; END IF;
   IF v_status = 'COMPLETED' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'This job is complete, so it cannot be planned'; END IF;
   SET v_new_ws = IFNULL(NULLIF(p_workstation_id, ''), v_ws);
@@ -70,10 +93,12 @@ BEGIN
     IF v_status <> 'QUEUED' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'A running job cannot move to another machine'; END IF;
     IF NOT EXISTS (SELECT 1 FROM workstations WHERE id = v_new_ws) THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Machine not found'; END IF;
   END IF;
-  START TRANSACTION;
-    IF v_new_ws<>v_ws AND EXISTS(SELECT 1 FROM job_cards j JOIN production_slots s ON s.work_order_id=j.work_order_id WHERE j.id=p_job_card_id) THEN
+    IF v_new_ws<>v_ws AND EXISTS(SELECT 1 FROM job_cards j JOIN v_released_work s ON s.work_order_id=j.work_order_id WHERE j.id=p_job_card_id) THEN
       SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='This job is tied to its released machine and material issues.';
     END IF;
+    CALL sp_check_booking(p_job_card_id,v_new_ws,(SELECT die_id FROM job_cards WHERE id=p_job_card_id),p_start,p_end);
+    UPDATE production_slots s JOIN job_cards j ON j.work_order_id=s.work_order_id
+      SET s.start_day=p_start,s.end_day=p_end WHERE j.id=p_job_card_id;
     UPDATE job_cards SET planned_start = p_start, planned_end = p_end, workstation_id = v_new_ws WHERE id = p_job_card_id;
     CALL sp_audit(p_actor, 'JOB_PLANNED', NULL, JSON_OBJECT('jobCardId', p_job_card_id, 'start', p_start, 'end', p_end));
   COMMIT;
@@ -88,6 +113,9 @@ CREATE PROCEDURE sp_job_card_unplan(IN p_actor CHAR(36), IN p_job_card_id CHAR(3
 BEGIN
   CALL sp_require_permission(p_actor, 'WorkOrders', 'update');
   IF NOT EXISTS (SELECT 1 FROM job_cards WHERE id = p_job_card_id) THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Job card not found'; END IF;
+  IF EXISTS(SELECT 1 FROM job_cards j JOIN v_released_work z ON z.work_order_id=j.work_order_id WHERE j.id=p_job_card_id) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Reschedule the released job instead of clearing its reservation.';
+  END IF;
   UPDATE job_cards SET planned_start = NULL, planned_end = NULL WHERE id = p_job_card_id AND status <> 'COMPLETED';
   CALL sp_audit(p_actor, 'JOB_UNPLANNED', NULL, JSON_OBJECT('jobCardId', p_job_card_id));
 END $$

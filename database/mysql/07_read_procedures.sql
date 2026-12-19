@@ -276,7 +276,7 @@ CREATE PROCEDURE sp_work_order_list(IN p_actor CHAR(36))
 BEGIN
   CALL sp_require_permission(p_actor, 'WorkOrders', 'read');
   SELECT wo.*, fg.code AS fg_code, fg.name AS fg_name, so.order_number,
-         EXISTS(SELECT 1 FROM production_slots s WHERE s.work_order_id=wo.id) AS linked_slot,
+         EXISTS(SELECT 1 FROM v_released_work s WHERE s.work_order_id=wo.id) AS linked_slot,
          ROUND(100 * wo.produced_qty / wo.planned_qty, 1) AS pct_complete
     FROM work_orders wo JOIN items fg ON fg.id = wo.fg_item_id
     LEFT JOIN sales_orders so ON so.id = wo.sales_order_id ORDER BY wo.created_at DESC;
@@ -287,7 +287,7 @@ CREATE PROCEDURE sp_work_order_get(IN p_actor CHAR(36), IN p_id CHAR(36))
 BEGIN
   CALL sp_require_permission(p_actor, 'WorkOrders', 'read');
   SELECT wo.*, fg.code AS fg_code, fg.name AS fg_name, so.order_number,
-         EXISTS(SELECT 1 FROM production_slots s WHERE s.work_order_id=wo.id) AS linked_slot
+         EXISTS(SELECT 1 FROM v_released_work s WHERE s.work_order_id=wo.id) AS linked_slot
     FROM work_orders wo JOIN items fg ON fg.id = wo.fg_item_id
     LEFT JOIN sales_orders so ON so.id = wo.sales_order_id WHERE wo.id = p_id;
   SELECT * FROM v_job_card_live WHERE work_order_id = p_id ORDER BY started_at;

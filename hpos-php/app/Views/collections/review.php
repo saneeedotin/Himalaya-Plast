@@ -2,6 +2,11 @@
 <div class="page-head"><h1><?= $old ? 'Update collection' : 'Review invoice' ?></h1>
 <a class="btn" href="<?= e(url('/collections')) ?>">All collections</a></div>
 <?php if (!empty($error)): ?><div class="alert alert-error" role="alert"><?= e($error) ?></div><?php endif; ?>
+<form method="get" class="form-actions" action="<?= e(url('/collections/review')) ?>">
+  <input type="hidden" name="file" value="<?= e($file) ?>">
+  <input name="search" value="<?= e($search) ?>" placeholder="Order, customer, PO or invoice" aria-label="Search dispatched orders">
+  <button class="btn">Search orders</button><span>Up to 50 results plus document matches</span>
+</form>
 <?php if ($file): ?>
 <section class="card po-document">
   <h2><?= e($filename) ?></h2>
@@ -18,7 +23,7 @@
 </section>
 <?php endif; ?>
 <?php if (!$options): ?>
-<section class="card">No dispatched orders yet. You can return to the document after dispatch.</section>
+<section class="card"><?= $search ? 'No matching dispatched orders.' : 'No dispatched orders yet. You can return to the document after dispatch.' ?></section>
 <?php else: ?>
 <form method="post" class="card" action="<?= e(url('/collections')) ?>">
   <?= App\Core\Csrf::field() ?>

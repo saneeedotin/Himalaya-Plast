@@ -1,8 +1,8 @@
 <?php
 declare(strict_types=1);
 
-// Scheduled jobs, for hosts that block MySQL events. Run every 15 minutes:
-//   */15 * * * * php /path/to/hpos-php/tools/cron.php
+// Scheduled jobs, for hosts that block MySQL events. Run every minute:
+//   * * * * * php /path/to/hpos-php/tools/cron.php
 if (PHP_SAPI !== 'cli') {
     http_response_code(404);
     exit;
@@ -13,7 +13,7 @@ require dirname(__DIR__) . '/app/bootstrap.php';
 use App\Core\Db;
 use App\Core\Push;
 
-foreach (['sp_generate_alerts', 'sp_auth_purge_sessions'] as $proc) {
+foreach (in_array('--push-only',$argv,true) ? [] : ['sp_generate_alerts', 'sp_auth_purge_sessions'] as $proc) {
     try {
         Db::call($proc);
         echo date('c') . " $proc ok\n";

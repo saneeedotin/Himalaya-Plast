@@ -1,0 +1,53 @@
+name: HPOS checks
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, 'codex/**']
+permissions:
+  contents: read
+jobs:
+  regression:
+    name: HPOS regression
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql, mbstring, fileinfo, openssl
+          coverage: none
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install MySQL and run isolated database and HTTP tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bin = Get-ChildItem "$env:ProgramFiles\MySQL\MySQL Server*\bin\mysqld.exe" | Select-Object -First 1
+          if (!$bin) { throw 'MySQL server unavailable on runner' }
+          $env:Path = "$($bin.DirectoryName);$env:Path"
+          $data = "$env:RUNNER_TEMP\hpos-mysql"
+          & $bin.FullName --no-defaults --initialize-insecure "--datadir=$data"
+          if ($LASTEXITCODE) { throw 'MySQL initialization failed' }
+          $proc = Start-Process $bin.FullName -ArgumentList '--no-defaults', "--datadir=$data", '--port=33417', '--bind-address=127.0.0.1', '--mysqlx=OFF' -WindowStyle Hidden -PassThru
+          try {
+            mysqladmin --no-defaults -h127.0.0.1 -P33417 -uroot --wait=30 ping
+            if ($LASTEXITCODE) { throw 'MySQL did not start' }
+            $env:HPOS_ADMIN_PASSWORD = [guid]::NewGuid().ToString()
+            $env:HPOS_TEST_LOGIN = "$env:RUNNER_TEMP\test-login.txt"
+            @('admin@himalayaplast.local',$env:HPOS_ADMIN_PASSWORD) | Set-Content $env:HPOS_TEST_LOGIN
+            php hpos-php/tools/install.php --host=127.0.0.1 --port=33417 --db=hpos_ci_test --admin-pass=
+            if ($LASTEXITCODE) { throw 'Install failed' }
+            python -B database/mysql/upgrades/hardening.py | mysql --no-defaults -h127.0.0.1 -P33417 -uroot hpos_ci_test
+            if ($LASTEXITCODE) { throw 'Migration failed' }
+            $env:HPOS_CONFIG = "$env:RUNNER_TEMP\test.php"
+            '<?php $c=require getcwd()."/hpos-php/config/config.php"; $c["db"]["user"]="root"; $c["db"]["pass"]=""; return $c;' | Set-Content $env:HPOS_CONFIG
+            pwsh -NoProfile -File hpos-php/tools/run_all_tests.ps1
+            if ($LASTEXITCODE) { throw 'Regression failed' }
+          } finally {
+            if (!$proc.HasExited) { Stop-Process -Id $proc.Id }
+          }

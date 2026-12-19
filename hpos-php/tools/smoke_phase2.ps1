@@ -19,6 +19,7 @@ try {
 
   # master data through the Phase 1 screens
   $r = Post $s '/suppliers/new' '/suppliers' @(@('name', "Sup $tag"), @('status', 'ACTIVE'))
+  $chosenSupplier = Id $r.Location
   $r = Post $s '/customers/new' '/customers' @(, @('name', "Cust $tag"))
   $cust = Id $r.Location
   $r = Post $s '/items/new' '/items' @(@('code', "RM$tag"), @('name', "Compound $tag"), @('category', 'RAW_MATERIAL'), @('uom', 'Kg'), @('standard_cost', '90'))
@@ -122,7 +123,7 @@ try {
   $r = Get-Page $s "/orders/$A"
   Ok 'OVERSELL: forced release is refused by the database' ($r.Content -match 'Strict Hard Gate' -and $r.Content -match 'Planned')
 
-  $r = Post $s "/orders/$A" "/orders/$A/shortage-po" @()
+  $r = Post $s "/orders/$A" "/orders/$A/shortage-po" @(,@('supplier',$chosenSupplier))
   Ok 'shortage PO: created' ($r.StatusCode -eq 303)
   $r = Get-Page $s "/orders/$A"
   Ok 'shortage PO: message names the draft PO' ($r.Content -match 'Draft purchase order BUY-PO-\d{4}-\d{5}')

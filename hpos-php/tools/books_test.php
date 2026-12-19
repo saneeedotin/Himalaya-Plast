@@ -154,7 +154,12 @@ refuses('an invoice cannot be posted into the books twice', fn () => Db::call('s
 echo "\n== Payments\n";
 $payBank = Db::callOut('sp_payment_create', [$admin, 'CUSTOMER', $custA, 'BANK_TRANSFER', 'UTR-' . $tag, 2000, $invA, null, null])[0];
 check('a draft payment is not in the books', voucherOf('PAYMENT', $payBank) === null);
+$gstBefore=one('SELECT gstin FROM customers WHERE id=?',[$custA]);
+$splitBefore=one('SELECT cgst_amount FROM sales_invoices WHERE id=?',[$invA]);
+Db::pdo()->prepare('UPDATE customers SET gstin=? WHERE id=?')->execute(['27ABCDE1234F1Z5',$custA]);
 Db::call('sp_payment_submit', [$admin, $payBank]);
+check('payment preserves posted tax split after GSTIN change',one('SELECT cgst_amount FROM sales_invoices WHERE id=?',[$invA])===$splitBefore);
+Db::pdo()->prepare('UPDATE customers SET gstin=? WHERE id=?')->execute([$gstBefore,$custA]);
 $vp = voucherOf('PAYMENT', $payBank);
 check('a bank-transfer receipt: Dr Bank 2000, Cr Debtors 2000', $vp !== null && $vp['voucher_type'] === 'RECEIPT' && lines($vp['id']) === ['1100:2000:0', '1200:0:2000'], $vp ? implode(' ', lines($vp['id'])) : '');
 $payCash = Db::callOut('sp_payment_create', [$admin, 'CUSTOMER', $custA, 'CASH', null, 500, $invA, null, null])[0];
@@ -179,6 +184,10 @@ check('both vouchers are kept: 1 reversed + 1 cancellation', (int) one("SELECT C
 
 echo "\n== Cancelling an invoice\n";
 refuses('an invoice with payments cannot be cancelled (existing rule)', fn () => Db::call('sp_sales_invoice_cancel', [$admin, $invA]), 'payments');
+$creditOnly=Db::callOut('sp_credit_note_save',[$admin,null,'SALES',$custB,$invB,$today,null,json_encode([['description'=>'Return','qty'=>1,'rate'=>1,'taxRate'=>0]])])[0];
+Db::call('sp_credit_note_post',[$admin,$creditOnly]);
+refuses('posted credit prevents invoice cancellation',fn()=>Db::call('sp_sales_invoice_cancel',[$admin,$invB]),'credit note');
+Db::call('sp_credit_note_cancel',[$admin,$creditOnly]);
 step('cancel the other-state invoice', fn () => Db::call('sp_sales_invoice_cancel', [$admin, $invB]));
 check('its customer balance is back to nothing', bal('1200', $custB) === 0.0, (string) bal('1200', $custB));
 check('the ledger still balances', allBalanced());

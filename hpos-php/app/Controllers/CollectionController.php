@@ -13,14 +13,29 @@ final class CollectionController extends Controller
     public function index(): void
     {
         $order = $this->idParam('order');
-        $sets = Db::call('sp_collection_list', [$this->uid(), $order ?: null]);
+        $page = max(1,min(1000000,(int)($_GET['page'] ?? 1)));
+        $filePage = max(1,min(1000000,(int)($_GET['files'] ?? 1)));
+        $archive = !empty($_GET['archive']);
+        $filter = is_string($_GET['view'] ?? null) ? substr($_GET['view'],0,16) : 'all';
+        $sets = $order ? Db::call('sp_collection_list', [$this->uid(), $order])
+            : Db::call('sp_collection_page',[$this->uid(),$filter,($page-1)*50,(int)$archive,($filePage-1)*20]);
         $rows = $sets[0];
         $owner = $order ? $this->must($rows[0] ?? null)['is_owner'] : $sets[1][0]['is_owner'];
         $this->render('collections/index', [
             'title'=>'BookKeeper follow-up', 'rows'=>$rows, 'order'=>$order,
             'editable'=>$owner && can('Accounts','update'),
+            'summary'=>$order ? null : $sets[1][0], 'storage'=>$sets[3][0]['storage_bytes'] ?? null,
+            'page'=>$page,'filePage'=>$filePage,'archive'=>$archive,'filter'=>$filter,
             'pending'=>$sets[2] ?? [], 'history'=>$order ? $sets[1] : [],
         ]);
+    }
+
+    public function archive(array $p): void
+    {
+        $hide = $this->str('hide')==='1';
+        Db::call('sp_collection_archive', [$this->uid(),$p['id'],(int)$hide]);
+        Flash::success($hide ? 'Upload archived. The original is retained.' : 'Upload restored.');
+        redirect('/collections');
     }
 
     public function upload(): void
@@ -46,65 +61,25 @@ final class CollectionController extends Controller
 
     private function reviewData(string $fid, string $entry, string $order): array
     {
-        [$rows,$access] = Db::call('sp_collection_list', [$this->uid(), null]);
-        if (!$access[0]['is_owner']) {
-            throw new AppError('Forbidden: only the workflow owner can review collections.');
-        }
-        $orders = array_column($rows, null, 'id');
-        $options = [];
-        foreach ($orders as $id=>$o) {
-            $options[$id] = implode(' · ', array_filter([$o['order_number'],$o['customer_name'],$o['po_number'],$o['notes']]));
-        }
         $doc = $fid ? $this->must(Db::row('sp_collection_file', [$this->uid(),$fid])) : null;
         if ($doc && $doc['order_id']) {
             redirect('/collections?order='.$doc['order_id']);
         }
         $parsed = $doc ? json_decode($doc['parsed'], true, 512, JSON_THROW_ON_ERROR) : [];
-        $old = null;
-        if ($entry) {
-            $old = $this->must(array_column($rows,null,'entry_id')[$entry] ?? null);
-        } elseif ($doc) {
-            $matches = [];
-            foreach ($orders as $id=>$o) {
-                if ((!empty($parsed['order']) && !strcasecmp($parsed['order'],$o['order_number'])) ||
-                    (!empty($parsed['po']) && !strcasecmp($parsed['po'],(string)$o['po_number'])) ||
-                    (!empty($parsed['note']) && in_array($parsed['note'],explode(',',(string)$o['notes']),true))) {
-                    $matches[$id] = true;
-                }
-            }
-            $invoices = array_values(array_filter($rows, static fn($r) => $r['invoice_no'] &&
-                !strcasecmp($r['invoice_no'],$parsed['invoice_no'] ?? '') &&
-                (empty($parsed['invoice_date']) || $parsed['invoice_date']===$r['invoice_date'])));
-            foreach ($invoices as $i) {
-                $matches[$i['id']] = true;
-            }
-            $order = count($matches)===1 ? array_key_first($matches) : '';
-            $buyer = $orders[$order]['gstin'] ?? '';
-            if ($buyer && !empty($parsed['gstins']) && !in_array($buyer,$parsed['gstins'],true)) {
-                $order = '';
-                $parsed['warnings'][] = 'Customer GSTIN differs. Check the buyer before selecting an order.';
-            }
-            if ($order && count($invoices)===1) {
-                $old = $invoices[0];
-            } elseif (!$order || $invoices) {
-                $parsed['warnings'][] = 'No unique match. Verify the invoice and choose the correct dispatched order.';
-            }
+        $search = is_string($_GET['search'] ?? null) ? mb_substr(trim($_GET['search']),0,120) : '';
+        [$recent,$matches] = Db::call('sp_collection_lookup',[$this->uid(),$order ?: null,$entry ?: null,$search,
+            json_encode(array_intersect_key($parsed,array_flip(['order','po','note','invoice_no'])),JSON_THROW_ON_ERROR)]);
+        $rows = array_merge($recent, $matches);
+        $orders = array_column($rows, null, 'id');
+        $options = [];
+        foreach ($orders as $id=>$o) {
+            $options[$id] = implode(' · ', array_filter([$o['order_number'],$o['customer_name'],$o['po_number'],$o['notes']]));
         }
-        $values = $parsed + ($old ?? []);
-        if ($doc) {
-            $values['reason'] = 'Verified against '.$doc['filename'];
-        }
-        $values['order_id'] = $old['id'] ?? $order;
-        $values['previous'] = $old['entry_id'] ?? '';
-        if ($old && isset($parsed['receipt']) && !isset($parsed['received'])) {
-            $values['received'] = '';
-        }
-        if ($doc && !empty($parsed['total']) && $old && (float)$parsed['total'] !== (float)$old['total']) {
-            $parsed['warnings'][] = 'The invoice amount has changed. Check the previous amount below.';
-        }
+        $old = $entry ? $this->must(array_column($rows,null,'entry_id')[$entry] ?? null) : null;
+        [$values,$parsed,$old] = \App\Core\CollectionReview::suggest($matches,$parsed,$order,$old,$doc);
         return ['title'=>'Review collection','options'=>$options,'old'=>$old,'values'=>$values,
             'file'=>$fid,'filename'=>$doc['filename'] ?? '', 'parsed'=>$parsed,
-            'existing'=>array_filter($rows,static fn($row)=>$row['entry_id']!==null)];
+            'search'=>$search,'existing'=>array_column(array_filter($rows,static fn($row)=>$row['entry_id']!==null),null,'entry_id')];
     }
 
     public function review(): void

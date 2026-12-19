@@ -332,19 +332,30 @@ final class Push
     public static function dispatchPending(int $limit = 20): array
     {
         $out = ['notifications' => 0, 'sent' => 0, 'dropped' => 0, 'failed' => 0];
-        try {
-            $pending = Db::rows('sp_push_pending', [$limit]);
-        } catch (\Throwable) {
+        $db = Db::pdo();
+        // A connection-scoped lock also releases on worker death.
+        if (!(int)$db->query("SELECT GET_LOCK(CONCAT('push:', LEFT(DATABASE(),55)),0)")->fetchColumn()) {
             return $out;
         }
+        try {
+            return self::sendPending($limit, $out);
+        } finally {
+            $db->query("SELECT RELEASE_LOCK(CONCAT('push:', LEFT(DATABASE(),55)))")->closeCursor();
+        }
+    }
+
+    private static function sendPending(int $limit, array $out): array
+    {
+        $pending = Db::rows('sp_push_pending', [$limit]);
         foreach ($pending as $n) {
             $targets = Db::rows('sp_push_targets', [$n['id']]);
-            $unreachable = 0;
+            $retry = false;
             $payload = self::payloadFor($n);
             $urgency = $n['priority'] === 'CRITICAL' ? 'high' : 'normal';
             foreach ($targets as $t) {
                 $r = self::send($t, $payload, 86400, $urgency);
                 if ($r['status'] >= 200 && $r['status'] < 300) {
+                    Db::call('sp_push_record', [$n['id'],$t['id']]);
                     Db::call('sp_push_ok', [$t['id']]);
                     $out['sent']++;
                 } elseif ($r['status'] === 404 || $r['status'] === 410) {
@@ -352,13 +363,10 @@ final class Push
                     $out['dropped']++;
                 } else {
                     $out['failed']++;
-                    if ($r['status'] === 0) {
-                        $unreachable++;
-                    }
+                    $retry = true;
                 }
             }
-            // leave it waiting for another try only when the push service could not be reached at all
-            if ($targets === [] || $unreachable < count($targets)) {
+            if (!$retry) {
                 Db::call('sp_push_done', [$n['id']]);
             }
             $out['notifications']++;

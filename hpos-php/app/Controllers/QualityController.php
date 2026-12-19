@@ -21,6 +21,13 @@ final class QualityController extends Controller
             'reports' => Db::rows('sp_qc_list', [$this->uid(), $status]), 'status' => $status]);
     }
 
+    public function replace(array $p): void
+    {
+        Db::call('sp_replace_scrap', [$this->uid(), $p['id'], $this->str('start'), $this->str('end')]);
+        Flash::success('Replacement scheduled. Issue fresh material from the production queue.');
+        redirect('/quality/'.$p['id']);
+    }
+
     public function show(array $p): void
     {
         $sets = Db::call('sp_qc_report', [$this->uid(), $p['id']]);

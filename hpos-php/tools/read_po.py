@@ -180,9 +180,14 @@ def collection(pages, ocr):
             except ValueError:
                 continue
 
+    disputed = False
+
     def money(label):
+        nonlocal disputed
+        before = len(warnings)
         label = label.replace(" ", r"[ \t]*")
         raw = unique("amount", r"^[ \t]*(?:" + label + r")[ \t:]*(?:INR|Rs\.?|₹)?[ \t]*([\d,]+(?:\.\d{1,2})?)[ \t]*$")
+        disputed |= len(warnings) != before
         if raw and re.fullmatch(r"\d+|\d{1,3}(?:,\d{2})*,\d{3}|\d{1,3}(?:,\d{3})+", raw.split(".")[0]):
             return Decimal(raw.replace(",", ""))
         return None
@@ -198,10 +203,14 @@ def collection(pages, ocr):
         if paid is not None and 0 <= paid <= total and (balance is None or paid + balance == total):
             result["received"] = str(paid)
         elif paid is not None:
+            disputed = True
             warnings.append("Conflicting amounts. Check the billed, received and outstanding figures.")
     if receipt is not None:
         result["receipt"] = str(receipt)
         warnings.append("Receipt amount ₹" + str(receipt) + ". Check prior receipts before confirming the cumulative total.")
+    if disputed:
+        result.pop("received", None)
+        result["disputed"] = True
     if "received" not in result:
         warnings.append("No confirmed cumulative payment. Leave received blank until verified.")
     return result

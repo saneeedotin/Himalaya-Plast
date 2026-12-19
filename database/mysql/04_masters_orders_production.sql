@@ -575,6 +575,12 @@ END $$
 DROP PROCEDURE IF EXISTS sp_po_create_for_shortage $$
 CREATE PROCEDURE sp_po_create_for_shortage(IN p_actor CHAR(36), IN p_order_id CHAR(36), OUT p_po_id CHAR(36))
 BEGIN
+  CALL sp_shortage_draft(p_actor,p_order_id,NULL,p_po_id);
+END $$
+
+DROP PROCEDURE IF EXISTS sp_shortage_draft $$
+CREATE PROCEDURE sp_shortage_draft(IN p_actor CHAR(36), IN p_order_id CHAR(36), IN p_choice CHAR(36), OUT p_po_id CHAR(36))
+BEGIN
   DECLARE v_lines JSON;
   DECLARE v_supplier CHAR(36);
   DECLARE v_so_no VARCHAR(40);
@@ -592,22 +598,18 @@ BEGIN
   END IF;
   SELECT COUNT(*) INTO v_count FROM items WHERE id IN
     (SELECT rm_item_id FROM v_order_material_requirement WHERE sales_order_id=p_order_id) FOR UPDATE;
-  -- Materialise demand before the item insert. Its totals trigger updates purchase_orders.
-  SELECT COUNT(*), JSON_ARRAYAGG(JSON_OBJECT('item',rm_item_id,'qty',buy_qty,'rate',standard_cost))
-    INTO v_count,v_lines FROM v_schedule_material
-   WHERE sales_order_id = p_order_id AND buy_qty>0;
-  IF v_count = 0 THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'No uncovered shortage. Check stock, incoming orders and existing drafts.';
+  IF NOT EXISTS(SELECT 1 FROM v_schedule_material WHERE sales_order_id=p_order_id AND buy_qty>0) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='No uncovered shortage. Check stock, incoming orders and existing drafts.';
   END IF;
-
-  -- The old app invented a dummy supplier here. We refuse instead: a real supplier must exist.
-  SELECT s.id INTO v_supplier FROM suppliers s LEFT JOIN (
-    SELECT i.preferred_supplier_id, COUNT(*) AS preferred FROM v_schedule_material m JOIN items i ON i.id=m.rm_item_id
-    WHERE m.sales_order_id=p_order_id AND m.buy_qty>0 GROUP BY i.preferred_supplier_id
-  ) x ON x.preferred_supplier_id=s.id WHERE s.status='ACTIVE' ORDER BY x.preferred DESC,s.created_at,s.id LIMIT 1;
+  SELECT id INTO v_supplier FROM suppliers WHERE id=p_choice AND status='ACTIVE' FOR UPDATE;
   IF v_supplier IS NULL THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'No ACTIVE supplier exists. Add a supplier first';
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Choose an active supplier for this shortage.';
   END IF;
+  SELECT COUNT(*), JSON_ARRAYAGG(JSON_OBJECT('item',m.rm_item_id,'qty',m.buy_qty,'rate',m.standard_cost))
+    INTO v_count,v_lines FROM v_schedule_material m JOIN items i ON i.id=m.rm_item_id
+    LEFT JOIN suppliers s ON s.id=i.preferred_supplier_id AND s.status='ACTIVE'
+    WHERE m.sales_order_id=p_order_id AND m.buy_qty>0 AND (s.id=v_supplier OR s.id IS NULL);
+  IF v_count=0 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='No uncovered materials for this supplier.'; END IF;
 
     CALL sp_next_doc_no('BUY-PO', v_po_no);
     SET p_po_id = UUID();
@@ -663,48 +665,21 @@ BEGIN
 END $$
 
 -- Transporter / vehicle / LR details; creates the delivery note if needed
-DROP PROCEDURE IF EXISTS sp_dispatch_gate_update $$
-CREATE PROCEDURE sp_dispatch_gate_update(
-  IN p_actor CHAR(36), IN p_order_id CHAR(36), IN p_transporter VARCHAR(190),
-  IN p_vehicle VARCHAR(40), IN p_lr VARCHAR(60), IN p_consent_method VARCHAR(20), IN p_notes TEXT)
+DROP PROCEDURE IF EXISTS sp_note_transport $$
+CREATE PROCEDURE sp_note_transport(IN p_actor CHAR(36),IN p_note CHAR(36),IN carrier VARCHAR(190),IN vehicle VARCHAR(40),IN lr VARCHAR(60))
 BEGIN
-  DECLARE v_dn CHAR(36);
-  DECLARE v_dn_no VARCHAR(60);
-  DECLARE v_cust VARCHAR(190);
-  DECLARE v_old_notes TEXT;
-  DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
-
-  -- Dispatch staff record transport; this must not need SalesOrders:update, which would also let
-  -- them confirm, edit or cancel orders.
-  CALL sp_require_permission(p_actor, 'Dispatch', 'create');
-
-  START TRANSACTION;
-    SELECT customer_name, notes INTO v_cust, v_old_notes FROM sales_orders WHERE id = p_order_id
-      AND status IN ('CONFIRMED','IN_PRODUCTION','DISPATCH_PREP','READY_TO_DISPATCH','DISPATCHED') FOR UPDATE;
-    IF v_cust IS NULL THEN
-      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Order not found';
-    END IF;
-
-    SELECT id INTO v_dn FROM delivery_notes WHERE sales_order_id = p_order_id ORDER BY created_at LIMIT 1;
-    IF v_dn IS NULL THEN
-      CALL sp_next_doc_no('DN', v_dn_no);
-      SET v_dn = UUID();
-      INSERT INTO delivery_notes (id, dn_number, sales_order_id, customer_name, transporter_name, vehicle_number, lr_number)
-      VALUES (v_dn, v_dn_no, p_order_id, v_cust, p_transporter, p_vehicle, p_lr);
-    ELSE
-      UPDATE delivery_notes SET transporter_name = p_transporter, vehicle_number = p_vehicle, lr_number = p_lr
-       WHERE id = v_dn;
-    END IF;
-
-    UPDATE sales_orders
-       SET approval_method = IFNULL(NULLIF(p_consent_method,''), approval_method),
-           notes = IF(p_notes IS NULL OR p_notes = '', notes,
-                      CONCAT(IF(v_old_notes IS NULL OR v_old_notes = '', '', CONCAT(v_old_notes, '\n')),
-                             '[Dispatch Consent (', IFNULL(p_consent_method,'-'), ')]: ', p_notes))
-     WHERE id = p_order_id;
-  COMMIT;
-
-  SELECT v_dn AS delivery_note_id;
+ DECLARE ord CHAR(36); DECLARE prior JSON;
+ DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
+ CALL sp_require_permission(p_actor,'Dispatch','create');
+ START TRANSACTION;
+ SELECT sales_order_id,JSON_OBJECT('carrier',transporter_name,'vehicle',vehicle_number,'lr',lr_number)
+ INTO ord,prior FROM delivery_notes WHERE id=p_note FOR UPDATE;
+ IF ord IS NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Delivery note missing'; END IF;
+ UPDATE delivery_notes SET transporter_name=carrier,vehicle_number=vehicle,lr_number=lr WHERE id=p_note;
+ INSERT INTO order_events(order_id,actor_id,action,detail,snapshot)
+ SELECT ord,p_actor,'Transport updated',dn_number,JSON_OBJECT('before',prior,'carrier',carrier,'vehicle',vehicle,'lr',lr)
+ FROM delivery_notes WHERE id=p_note;
+ COMMIT;
 END $$
 
 -- =============================================================================
@@ -744,7 +719,7 @@ BEGIN
   IF p_status IS NOT NULL AND p_status NOT IN ('PENDING','IN_PROGRESS','COMPLETED','CANCELLED') THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Invalid work order status';
   END IF;
-  IF EXISTS(SELECT 1 FROM production_slots WHERE work_order_id=p_id) THEN
+  IF EXISTS(SELECT 1 FROM v_released_work WHERE work_order_id=p_id) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Manage this released work order from its production run.';
   END IF;
   IF EXISTS(SELECT 1 FROM work_orders WHERE id=p_id AND produced_qty>0 AND NULLIF(p_fg_batch_number,'') IS NOT NULL
@@ -764,7 +739,7 @@ DROP PROCEDURE IF EXISTS sp_work_order_delete $$
 CREATE PROCEDURE sp_work_order_delete(IN p_actor CHAR(36), IN p_id CHAR(36))
 BEGIN
   CALL sp_require_permission(p_actor, 'WorkOrders', 'delete');
-  IF EXISTS (SELECT 1 FROM production_slots WHERE work_order_id = p_id) THEN
+  IF EXISTS (SELECT 1 FROM v_released_work WHERE work_order_id = p_id) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'This work order is linked to a released production plan and cannot be deleted';
   END IF;
   IF EXISTS (SELECT 1 FROM work_orders WHERE id = p_id AND produced_qty > 0) THEN
@@ -779,7 +754,7 @@ CREATE PROCEDURE sp_job_card_create(
   IN p_assigned_user CHAR(36), IN p_die_id CHAR(36), OUT p_out_id CHAR(36))
 BEGIN
   CALL sp_require_permission(p_actor, 'WorkOrders', 'create');
-  IF EXISTS(SELECT 1 FROM production_slots WHERE work_order_id=p_work_order_id) THEN
+  IF EXISTS(SELECT 1 FROM v_released_work WHERE work_order_id=p_work_order_id) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='This scheduled work order already has a job.';
   END IF;
   SET p_out_id = UUID();
@@ -804,10 +779,11 @@ BEGIN
     SELECT workstation_id,work_order_id,status,die_id INTO v_ws,v_wo,v_before,v_die FROM job_cards WHERE id=p_id FOR UPDATE;
     SELECT status INTO v_machine FROM workstations WHERE id=v_ws FOR UPDATE;
     IF v_die IS NOT NULL THEN SELECT status INTO v_tool FROM dies WHERE id=v_die FOR UPDATE; END IF;
-    IF EXISTS(SELECT 1 FROM production_slots WHERE work_order_id=v_wo) THEN
+    IF EXISTS(SELECT 1 FROM v_released_work WHERE work_order_id=v_wo) THEN
       SELECT o.id,o.status INTO v_order,v_state FROM sales_orders o JOIN work_orders w ON w.sales_order_id=o.id
         WHERE w.id=v_wo FOR UPDATE;
-      IF v_state IS NULL OR v_state NOT IN ('CONFIRMED','IN_PRODUCTION')
+      IF v_state IS NULL OR (v_state NOT IN ('CONFIRMED','IN_PRODUCTION','READY_TO_DISPATCH')
+          AND NOT (p_status='COMPLETED' AND v_state IN ('DISPATCH_PREP','DISPATCHED','COMPLETED')))
         OR NOT ((v_before='QUEUED' AND p_status='ACTIVE') OR (v_before='ACTIVE' AND p_status='COMPLETED')) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Check the current released job status.';
       END IF;
@@ -832,7 +808,7 @@ BEGIN
       END IF;
       INSERT INTO order_events(order_id,actor_id,action,detail)
         SELECT v_order,p_actor,IF(p_status='ACTIVE','Job started','Job completed'),work_order_number FROM work_orders WHERE id=v_wo;
-    ELSEIF p_status='ACTIVE' AND EXISTS(SELECT 1 FROM job_cards j JOIN production_slots s ON s.work_order_id=j.work_order_id
+    ELSEIF p_status='ACTIVE' AND EXISTS(SELECT 1 FROM job_cards j JOIN v_released_work s ON s.work_order_id=j.work_order_id
       WHERE j.status='ACTIVE' AND (j.workstation_id=v_ws OR j.die_id=v_die)) THEN
       SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='A scheduled job is using this machine or die.';
     END IF;
@@ -861,7 +837,7 @@ DROP PROCEDURE IF EXISTS sp_job_card_delete $$
 CREATE PROCEDURE sp_job_card_delete(IN p_actor CHAR(36), IN p_id CHAR(36))
 BEGIN
   CALL sp_require_permission(p_actor, 'WorkOrders', 'delete');
-  IF EXISTS(SELECT 1 FROM job_cards j JOIN production_slots s ON s.work_order_id=j.work_order_id WHERE j.id=p_id) THEN
+  IF EXISTS(SELECT 1 FROM job_cards j JOIN v_released_work s ON s.work_order_id=j.work_order_id WHERE j.id=p_id) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='A released job must stay with its order line.';
   END IF;
   IF EXISTS (SELECT 1 FROM job_cards WHERE id = p_id AND (good_qty > 0 OR scrap_qty > 0)) THEN
@@ -931,7 +907,7 @@ BEGIN
     IF v_so IS NOT NULL AND NOT EXISTS(
       SELECT 1 FROM sales_orders WHERE id=v_so AND status IN ('CONFIRMED','IN_PRODUCTION','READY_TO_DISPATCH','DISPATCH_PREP') FOR UPDATE
     ) THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Production requires an open, released order'; END IF;
-    SET v_run=EXISTS(SELECT 1 FROM production_slots WHERE work_order_id=v_wo);
+    SET v_run=EXISTS(SELECT 1 FROM v_released_work WHERE work_order_id=v_wo);
     SELECT j.status,IF(p_type='METERS',j.good_qty,j.scrap_qty),ws.status INTO v_state,v_previous,v_machine
       FROM job_cards j JOIN workstations ws ON ws.id=j.workstation_id WHERE j.id=v_jc FOR UPDATE;
     IF (v_run OR p_previous IS NOT NULL) AND (v_state<>'ACTIVE' OR v_machine='MAINTENANCE'

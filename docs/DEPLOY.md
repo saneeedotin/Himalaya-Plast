@@ -175,3 +175,13 @@ shows where every kilogram came from.
 | Push: Turn on does nothing, or says it is not set up | the page is not on HTTPS (or localhost), or PHP openssl cannot make keys: run `php tools/push_selftest.php` |
 | Push: Send me a test cannot reach the push service | the server cannot make outgoing HTTPS requests (firewall), or PHP cannot verify certificates: set `openssl.cafile` in php.ini, or install the `curl` program |
 | `/setup` shows FAIL on JSON_TABLE | the database is too old (MySQL before 8.0.16, MariaDB before 10.6) |
+
+## Hardening release from 5d7a2b7
+
+Use a verified backup and a restored scratch copy first. Run `python -B database/mysql/upgrades/hardening.py` from the repository root to render the upgrade for review. The generator reads the canonical numbered files. Use the output from this release commit. Select the target schema explicitly in the MySQL client. This upgrade creates three tables and refreshes the named views and routines. No existing business rows are rewritten. Compare checksums of all original tables across a quiet maintenance window. Apply the upgrade before starting the new web image.
+
+For new installs, continue loading all numbered files in order. File 19 owns QC field routines and file 21 owns purchase receipt submission and status. Run the HPOS regression check on a candidate branch before updating main. The Windows CI job uses a disposable database on loopback and dry-run push delivery. Check the Railway commit and login health check after release.
+
+Railway checks the push queue every minute. Other hosts can run `php tools/cron.php --push-only` every minute and the full cron every ten minutes. Failed browser deliveries retry until the existing one-day notification expiry. A named MySQL lock limits delivery to one worker per database.
+
+The owner can archive and restore unlinked payment uploads in Collections. Review pending files monthly. Archiving keeps their bytes and does not reclaim disk space. Check the document storage estimate against the actual volume quota before deleting anything. Confirmed evidence stays attached to the history.

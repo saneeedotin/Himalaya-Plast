@@ -112,47 +112,7 @@ BEGIN
   END IF;
 END $$
 
--- ----------------------------- tolerances and colour -------------------------------------
--- p_specs: [{"parameter":"PIN","target":5.0,"min":4.9,"max":5.1}, ...]; the list replaces the old one
-DROP PROCEDURE IF EXISTS sp_item_spec_save $$
-CREATE PROCEDURE sp_item_spec_save(IN p_actor CHAR(36), IN p_item_id CHAR(36), IN p_colour VARCHAR(40), IN p_specs JSON)
-BEGIN
-  DECLARE v_bad INT DEFAULT 0;
-  DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
-  CALL sp_require_permission(p_actor, 'Items', 'update');
-  IF NOT EXISTS (SELECT 1 FROM items WHERE id = p_item_id) THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Item not found'; END IF;
-  SELECT COUNT(*) INTO v_bad
-    FROM JSON_TABLE(IFNULL(p_specs, JSON_ARRAY()), '$[*]' COLUMNS (
-           parameter VARCHAR(10) PATH '$.parameter', mn DECIMAL(10,3) PATH '$.min' NULL ON EMPTY NULL ON ERROR,
-           mx DECIMAL(10,3) PATH '$.max' NULL ON EMPTY NULL ON ERROR)) jt
-   WHERE jt.parameter NOT IN ('PIN','WIDTH','LEG','WEIGHT') OR (jt.mn IS NOT NULL AND jt.mx IS NOT NULL AND jt.mn > jt.mx);
-  IF v_bad > 0 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Each tolerance needs a known size and a lowest value that is not above the highest'; END IF;
-  START TRANSACTION;
-    UPDATE items SET colour = NULLIF(TRIM(p_colour), '') WHERE id = p_item_id;
-    DELETE FROM qc_specs WHERE item_id = p_item_id;
-    INSERT INTO qc_specs (item_id, parameter, target, min_value, max_value)
-    SELECT p_item_id, jt.parameter, MAX(jt.tg), MAX(jt.mn), MAX(jt.mx)
-      FROM JSON_TABLE(IFNULL(p_specs, JSON_ARRAY()), '$[*]' COLUMNS (
-             parameter VARCHAR(10) PATH '$.parameter', tg DECIMAL(10,3) PATH '$.target' NULL ON EMPTY NULL ON ERROR,
-             mn DECIMAL(10,3) PATH '$.min' NULL ON EMPTY NULL ON ERROR,
-             mx DECIMAL(10,3) PATH '$.max' NULL ON EMPTY NULL ON ERROR)) jt
-     WHERE jt.tg IS NOT NULL OR jt.mn IS NOT NULL OR jt.mx IS NOT NULL
-     GROUP BY jt.parameter;
-  COMMIT;
-END $$
-
-DROP PROCEDURE IF EXISTS sp_qc_spec_list $$
-CREATE PROCEDURE sp_qc_spec_list(IN p_actor CHAR(36), IN p_item_id CHAR(36))
-BEGIN
-  IF fn_can(p_actor, 'Items', 'read') = 0 AND fn_can(p_actor, 'QC', 'read') = 0 THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Forbidden: you do not have permission for this action';
-  END IF;
-  SELECT parameter, target, min_value, max_value FROM qc_specs WHERE item_id = p_item_id
-   ORDER BY FIELD(parameter, 'PIN', 'WIDTH', 'LEG', 'WEIGHT');
-END $$
-
--- ----------------------------- sheets ----------------------------------------------------
--- Job cards a sheet can be started on: running or queued, or finished in the last 3 days
+-- Sheet fields, reading procedures and specification rules are defined in 19_qc_custom_fields.sql.
 DROP PROCEDURE IF EXISTS sp_qc_job_card_pick $$
 CREATE PROCEDURE sp_qc_job_card_pick(IN p_actor CHAR(36))
 BEGIN
@@ -166,72 +126,6 @@ BEGIN
     LEFT JOIN dies d ON d.id = jc.die_id
    WHERE jc.status IN ('QUEUED', 'ACTIVE') OR (jc.status = 'COMPLETED' AND jc.completed_at >= NOW() - INTERVAL 3 DAY)
    ORDER BY FIELD(jc.status, 'ACTIVE', 'QUEUED', 'COMPLETED'), ws.code;
-END $$
-
-DROP PROCEDURE IF EXISTS sp_qc_sheet_open $$
-CREATE PROCEDURE sp_qc_sheet_open(
-  IN p_actor CHAR(36), IN p_job_card_id CHAR(36), IN p_dtd DATE, IN p_m_no VARCHAR(20), IN p_mfg_date DATE,
-  IN p_metres DECIMAL(16,3), IN p_colour VARCHAR(40), OUT p_out CHAR(36))
-BEGIN
-  DECLARE v_item CHAR(36); DECLARE v_die CHAR(36); DECLARE v_batch VARCHAR(80); DECLARE v_planned DECIMAL(16,3);
-  DECLARE v_icolour VARCHAR(40); DECLARE v_no VARCHAR(60); DECLARE v_found INT DEFAULT 0;
-  DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
-  CALL sp_require_permission(p_actor, 'QC', 'create');
-  SELECT 1, wo.fg_item_id, jc.die_id, wo.fg_batch_number, wo.planned_qty, i.colour
-    INTO v_found, v_item, v_die, v_batch, v_planned, v_icolour
-    FROM job_cards jc JOIN work_orders wo ON wo.id = jc.work_order_id JOIN items i ON i.id = wo.fg_item_id
-   WHERE jc.id = p_job_card_id;
-  IF v_found = 0 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Choose the job card this sheet is for'; END IF;
-  IF IFNULL(v_batch, '') = '' THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'This job has no batch yet: log some metres on the shop floor first';
-  END IF;
-  IF p_mfg_date IS NOT NULL AND p_mfg_date > CURDATE() THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'The manufacturing date cannot be in the future'; END IF;
-  IF p_metres IS NOT NULL AND p_metres < 0 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Metres cannot be negative'; END IF;
-  START TRANSACTION;
-    CALL sp_next_doc_no('QS', v_no);
-    SET p_out = UUID();
-    INSERT INTO qc_sheets (id, sheet_number, job_card_id, item_id, die_id, batch_number, colour, dtd, m_no, mfg_date, metres, created_by_id)
-    VALUES (p_out, v_no, p_job_card_id, v_item, v_die, v_batch, COALESCE(NULLIF(TRIM(p_colour), ''), v_icolour), p_dtd, NULLIF(TRIM(p_m_no), ''),
-            IFNULL(p_mfg_date, CURDATE()), IFNULL(p_metres, v_planned), p_actor);
-    CALL sp_audit(p_actor, 'QC_SHEET_OPENED', NULL, JSON_OBJECT('sheetId', p_out, 'batch', v_batch));
-  COMMIT;
-END $$
-
-DROP PROCEDURE IF EXISTS sp_qc_sheet_add_row $$
-CREATE PROCEDURE sp_qc_sheet_add_row(
-  IN p_actor CHAR(36), IN p_sheet_id CHAR(36), IN p_pin DECIMAL(10,3), IN p_width DECIMAL(10,3), IN p_leg DECIMAL(10,3),
-  IN p_weight DECIMAL(10,3), IN p_measured_at DATETIME, IN p_fitting VARCHAR(10), OUT p_out CHAR(36))
-BEGIN
-  DECLARE v_status VARCHAR(10); DECLARE v_item CHAR(36); DECLARE v_sr INT; DECLARE v_name VARCHAR(190); DECLARE v_out VARCHAR(60);
-  DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
-  CALL sp_require_permission(p_actor, 'QC', 'create');
-  IF NULLIF(p_fitting, '') IS NOT NULL AND p_fitting NOT IN ('OK', 'NOT_OK') THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Fitting is OK or Not OK'; END IF;
-  IF p_pin IS NULL AND p_width IS NULL AND p_leg IS NULL AND p_weight IS NULL AND NULLIF(p_fitting, '') IS NULL THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Enter at least one reading';
-  END IF;
-  IF IFNULL(p_pin, 0) < 0 OR IFNULL(p_width, 0) < 0 OR IFNULL(p_leg, 0) < 0 OR IFNULL(p_weight, 0) < 0 THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Readings cannot be negative';
-  END IF;
-  IF p_measured_at IS NOT NULL AND p_measured_at > NOW() + INTERVAL 10 MINUTE THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'The time cannot be in the future';
-  END IF;
-  SELECT name INTO v_name FROM users WHERE id = p_actor;
-  START TRANSACTION;
-    SELECT status, item_id INTO v_status, v_item FROM qc_sheets WHERE id = p_sheet_id FOR UPDATE;
-    IF v_status IS NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Sheet not found'; END IF;
-    IF v_status <> 'OPEN' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'This sheet is closed. Start a new sheet to keep recording'; END IF;
-    SELECT COALESCE(MAX(sr_no), 0) + 1 INTO v_sr FROM qc_sheet_rows WHERE sheet_id = p_sheet_id;
-    IF v_sr > 100 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'A sheet holds up to 100 readings. Close it and start a new one'; END IF;
-    SELECT GROUP_CONCAT(v.param ORDER BY FIELD(v.param, 'PIN', 'WIDTH', 'LEG', 'WEIGHT', 'FITTING') SEPARATOR ',') INTO v_out
-      FROM (SELECT 'PIN' AS param, p_pin AS val UNION ALL SELECT 'WIDTH', p_width UNION ALL SELECT 'LEG', p_leg UNION ALL SELECT 'WEIGHT', p_weight) v
-      JOIN qc_specs s ON s.item_id = v_item AND s.parameter = v.param
-     WHERE v.val IS NOT NULL AND ((s.min_value IS NOT NULL AND v.val < s.min_value) OR (s.max_value IS NOT NULL AND v.val > s.max_value));
-    IF p_fitting = 'NOT_OK' THEN SET v_out = CONCAT_WS(',', v_out, 'FITTING'); END IF;
-    SET p_out = UUID();
-    INSERT INTO qc_sheet_rows (id, sheet_id, sr_no, pin, width, leg, weight, measured_at, fitting, out_of_range, out_params, authorised_by_id, authorised_name)
-    VALUES (p_out, p_sheet_id, v_sr, p_pin, p_width, p_leg, p_weight, IFNULL(p_measured_at, NOW()), NULLIF(p_fitting, ''),
-            IF(v_out IS NULL, 0, 1), v_out, p_actor, IFNULL(v_name, 'Unknown'));
-  COMMIT;
 END $$
 
 DROP PROCEDURE IF EXISTS sp_qc_sheet_void_row $$
@@ -260,35 +154,6 @@ BEGIN
   IF v_rows = 0 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'A sheet with no readings cannot be closed'; END IF;
   UPDATE qc_sheets SET status = 'CLOSED', closed_by_id = p_actor, closed_at = NOW(3) WHERE id = p_sheet_id;
   CALL sp_audit(p_actor, 'QC_SHEET_CLOSED', NULL, JSON_OBJECT('sheetId', p_sheet_id));
-END $$
-
-DROP PROCEDURE IF EXISTS sp_qc_sheet_list $$
-CREATE PROCEDURE sp_qc_sheet_list(IN p_actor CHAR(36), IN p_status VARCHAR(10))
-BEGIN
-  CALL sp_require_permission(p_actor, 'QC', 'read');
-  SELECT s.id, s.sheet_number, s.batch_number, s.status, s.mfg_date, s.created_at, i.code AS item_code, i.name AS item_name,
-         d.code AS die_code, u.name AS created_by_name,
-         (SELECT COUNT(*) FROM qc_sheet_rows r WHERE r.sheet_id = s.id AND r.is_void = 0) AS readings,
-         (SELECT COUNT(*) FROM qc_sheet_rows r WHERE r.sheet_id = s.id AND r.is_void = 0 AND r.out_of_range = 1) AS out_of_range
-    FROM qc_sheets s JOIN items i ON i.id = s.item_id LEFT JOIN dies d ON d.id = s.die_id LEFT JOIN users u ON u.id = s.created_by_id
-   WHERE NULLIF(p_status, '') IS NULL OR s.status = p_status
-   ORDER BY s.created_at DESC LIMIT 300;
-END $$
-
-DROP PROCEDURE IF EXISTS sp_qc_sheet_get $$
-CREATE PROCEDURE sp_qc_sheet_get(IN p_actor CHAR(36), IN p_id CHAR(36))
-BEGIN
-  CALL sp_require_permission(p_actor, 'QC', 'read');
-  SELECT s.*, i.code AS item_code, i.name AS item_name, d.code AS die_code, cu.name AS created_by_name, xu.name AS closed_by_name
-    FROM qc_sheets s JOIN items i ON i.id = s.item_id LEFT JOIN dies d ON d.id = s.die_id
-    LEFT JOIN users cu ON cu.id = s.created_by_id LEFT JOIN users xu ON xu.id = s.closed_by_id
-   WHERE s.id = p_id;
-  SELECT r.id, r.sr_no, r.pin, r.width, r.leg, r.weight, r.measured_at, r.fitting, r.out_of_range, r.out_params,
-         r.authorised_name, r.is_void, r.void_reason
-    FROM qc_sheet_rows r WHERE r.sheet_id = p_id ORDER BY r.sr_no;
-  SELECT sp.parameter, sp.target, sp.min_value, sp.max_value
-    FROM qc_specs sp JOIN qc_sheets s ON s.item_id = sp.item_id WHERE s.id = p_id
-   ORDER BY FIELD(sp.parameter, 'PIN', 'WIDTH', 'LEG', 'WEIGHT');
 END $$
 
 DELIMITER ;

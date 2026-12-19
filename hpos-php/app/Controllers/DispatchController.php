@@ -97,7 +97,7 @@ final class DispatchController extends Controller
     public function transport(array $p): void
     {
         [$dn] = $this->load($p['id']);
-        Db::row('sp_dispatch_gate_update', [$this->uid(), $dn['sales_order_id'], $this->nul('transporter'), $this->nul('vehicle'), $this->nul('lr'), null, null]);
+        Db::call('sp_note_transport', [$this->uid(), $dn['id'], $this->nul('transporter'), $this->nul('vehicle'), $this->nul('lr')]);
         Flash::success('Transport details saved.');
         redirect('/dispatch/' . $p['id']);
     }

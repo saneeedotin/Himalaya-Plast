@@ -1,29 +1,22 @@
 <?php
 $money = static fn($v) => $v === null ? '—' : '₹'.fmt_num($v);
 $filters = ['all'=>'All','missing'=>'Missing invoice','unknown'=>'Unverified','due'=>'Due today','late'=>'Overdue','partial'=>'Part paid','paid'=>'Paid'];
-$filter = !$order && isset($filters[$_GET['view'] ?? '']) ? $_GET['view'] : 'all';
-$groups = array_fill_keys(array_keys($filters), []);
-$open = $late = 0;
-foreach ($rows as $r) {
-    $groups['all'][]=$r;
-    $state = array_search($r['state'],$filters,true);
-    if ($state) $groups[$state][]=$r;
-    if ($r['days_late'] !== null && $r['days_late'] >= 0) {
-        $groups[$r['days_late'] > 0 ? 'late' : 'due'][]=$r;
-    }
-    $open += (float)$r['balance'];
-    if ($r['days_late']>0) $late += (float)$r['balance'];
-}
+$filter = !$order && isset($filters[$filter]) ? $filter : 'all';
+$counts = $summary ? array_combine(array_keys($filters),[$summary['total_rows'],$summary['missing'],$summary['unverified'],$summary['due'],$summary['late'],$summary['partial_count'],$summary['paid_count']]) : [
+    'missing'=>count(array_filter($rows,fn($r)=>!$r['entry_id'])),
+    'unknown'=>count(array_filter($rows,fn($r)=>$r['state']==='Unverified'))];
+$open = $summary['outstanding'] ?? array_sum(array_column($rows,'balance'));
+$late = $summary['overdue'] ?? array_sum(array_column(array_filter($rows,fn($r)=>$r['days_late']>0),'balance'));
 ?>
 <div class="page-head">
   <h1><?= $order ? e($rows[0]['order_number']).' · Collections' : 'BookKeeper follow-up' ?></h1>
   <div class="head-actions">
     <?php if ($order): ?><a class="btn" href="<?= e(url('/collections')) ?>">All collections</a><?php endif; ?>
-    <?php if ($editable && $rows): ?><a class="btn" href="<?= e(url('/collections/review?order='.$order)) ?>">Enter manually</a><?php endif; ?>
+    <?php if ($editable && ($order || $summary['total_rows'])): ?><a class="btn" href="<?= e(url('/collections/review?order='.$order)) ?>">Enter manually</a><?php endif; ?>
   </div>
 </div>
 <div class="stats">
-  <?php foreach (['Verified outstanding'=>$money($open),'Verified overdue'=>$money($late),'Payment unverified'=>count($groups['unknown']),'Missing invoice'=>count($groups['missing'])] as $label=>$v): ?>
+  <?php foreach (['Verified outstanding'=>$money($open),'Verified overdue'=>$money($late),'Payment unverified'=>$counts['unknown'],'Missing invoice'=>$counts['missing']] as $label=>$v): ?>
     <div class="card"><div class="muted"><?= e($label) ?></div><h2><?= e($v) ?></h2></div>
   <?php endforeach; ?>
 </div>
@@ -37,19 +30,32 @@ foreach ($rows as $r) {
     <div class="form-actions"><input type="file" name="document" id="document" accept="application/pdf,image/jpeg,image/png,image/webp" required>
     <button class="btn btn-primary">Read document</button></div>
   </form>
-  <?php if ($pending): ?><h3>Awaiting review</h3>
-  <?php foreach ($pending as $f): ?><p><a href="<?= e(url('/collections/review?file='.$f['id'])) ?>"><?= e($f['filename']) ?> · Review</a></p><?php endforeach; endif; ?>
+  <?php if (!$order): ?>
+  <h3><?= $archive ? 'Archived uploads' : 'Awaiting review' ?></h3>
+  <p class="muted">Document tables use approximately <?= fmt_num($storage/1048576) ?> MiB. Archiving keeps the original. Review unused uploads after 30 days.</p>
+  <a href="<?= e(url('/collections?archive='.(int)!$archive)) ?>"><?= $archive ? 'Pending uploads' : 'Archived uploads' ?></a>
+  <?php foreach (array_slice($pending,0,20) as $f): ?>
+  <form method="post" class="form-actions" action="<?= e(url('/collections/'.$f['id'].'/archive')) ?>">
+    <?= App\Core\Csrf::field() ?><input type="hidden" name="hide" value="<?= (int)!$archive ?>">
+    <a href="<?= e(url('/collections/review?file='.$f['id'])) ?>"><?= e($f['filename']) ?> · Review</a>
+    <?= e(fmt_dt($f['created_at'])) ?> · <?= fmt_num($f['bytes']/1024) ?> KiB
+    <button class="btn"><?= $archive ? 'Restore' : 'Archive' ?></button>
+  </form>
+  <?php endforeach; ?>
+  <?php foreach (['Previous uploads'=>$filePage-1,'More uploads'=>$filePage+1] as $label=>$n): if ($n>0 && ($n<$filePage || count($pending)>20)): ?>
+    <a class="btn" href="<?= e(url('/collections?archive='.(int)$archive.'&files='.$n)) ?>"><?= e($label) ?></a>
+  <?php endif; endforeach; endif; ?>
 </section>
 <?php endif; ?>
 <h2><?= $order ? e($rows[0]['customer_name']) : 'Payment queue' ?></h2>
 <?php if (!$order): ?><nav class="tabs" aria-label="Filter collections">
-  <?php foreach ($filters as $key=>$name): ?><a class="<?= $filter===$key?'active':'' ?>" href="<?= e(url('/collections?view='.$key)) ?>"><?= e($name) ?> (<?= count($groups[$key]) ?>)</a><?php endforeach; ?>
+  <?php foreach ($filters as $key=>$name): ?><a class="<?= $filter===$key?'active':'' ?>" href="<?= e(url('/collections?view='.$key)) ?>"><?= e($name) ?> (<?= $counts[$key] ?>)</a><?php endforeach; ?>
 </nav><?php endif; ?>
 <div class="card flush qc-measurements">
 <table class="table">
   <thead><tr><th>Order / customer</th><th>Invoice</th><th>Due date</th><th class="num">Billed</th><th class="num">Received</th><th class="num">Balance</th><th>Status</th><th>Next step</th></tr></thead>
   <tbody>
-  <?php foreach ($groups[$filter] as $r): ?>
+  <?php foreach ($rows as $r): ?>
     <tr>
       <td><a href="<?= e(url('/collections?order='.$r['id'])) ?>"><?= e($r['order_number']) ?></a><br><?= e($r['customer_name']) ?></td>
       <td><?= e($r['invoice_no'] ?: '—') ?></td>
@@ -60,10 +66,13 @@ foreach ($rows as $r) {
       <?php else: ?><a href="<?= e(url('/collections?order='.$r['id'])) ?>">History</a><?php endif; ?></td>
     </tr>
   <?php endforeach; ?>
-  <?php if (!$groups[$filter]): ?><tr><td colspan="8" class="muted"><?= $rows ? 'No matching invoices.' : 'Dispatched orders will appear here.' ?></td></tr><?php endif; ?>
+  <?php if (!$rows): ?><tr><td colspan="8" class="muted"><?= !empty($summary['total_rows']) ? 'No matching invoices.' : 'Dispatched orders will appear here.' ?></td></tr><?php endif; ?>
   </tbody>
 </table>
 </div>
+<?php if (!$order): foreach (['Previous'=>$page-1,'Next'=>$page+1] as $label=>$n): if ($n>0 && ($n<$page || $page*50<$counts[$filter])): ?>
+  <a class="btn" href="<?= e(url('/collections?view='.$filter.'&page='.$n)) ?>"><?= e($label) ?></a>
+<?php endif; endforeach; endif; ?>
 <p class="muted">Totals exclude missing invoices and unverified payments. Paid status applies to each invoice. BookKeeper remains the accounting record.</p>
 <?php if ($order): ?>
 <h2>Review history</h2>

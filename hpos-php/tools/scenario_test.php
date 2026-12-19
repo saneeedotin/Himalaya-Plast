@@ -210,7 +210,8 @@ check('rejected consumption leaves raw and finished stock unchanged', stock($rm)
 
 refuses('OVERSELL: confirming order B is refused', fn () => Db::call('sp_sales_order_confirm', [$admin, $orderB, 'WHATSAPP', null]), 'Strict Hard Gate');
 check('order B retains its plan and approval during shortage', one('SELECT status FROM sales_orders WHERE id = ?', [$orderB]) === 'PLANNED');
-$shortPo = step('shortage PO for order B', fn () => Db::callOut('sp_po_create_for_shortage', [$admin, $orderB])[0]);
+refuses('no arbitrary shortage vendor',fn()=>Db::callOut('sp_shortage_draft',[$admin,$orderB,null]),'Choose an active supplier');
+$shortPo = step('shortage PO for order B', fn () => Db::callOut('sp_shortage_draft', [$admin, $orderB,$supplier])[0]);
 check('shortage PO is DRAFT', $shortPo && one('SELECT status FROM purchase_orders WHERE id = ?', [$shortPo]) === 'DRAFT');
 refuses('linked draft prevents repeat buying', fn()=>Db::callOut('sp_po_create_for_shortage',[$admin,$orderB]),'No uncovered');
 
@@ -315,6 +316,9 @@ if ($c1 && $c2) {
     $a3=step('box remaining production after split',fn()=>$makeBox(2,200,'R-38'));
     step('verify remaining metres',fn()=>$verify($a3,200));
     $secondNote = step('pack the remaining 200 m on a new note', fn () => $seal(1));
+    step('transport recorded on second note',fn()=>Db::call('sp_note_transport',[$admin,$secondNote,'Road','TEST-2','LR2']));
+    check('first transport untouched',one('SELECT vehicle_number FROM delivery_notes WHERE id=?',[$secondNote])==='TEST-2' &&
+        one('SELECT vehicle_number FROM delivery_notes WHERE id=?',[$firstNote])!=='TEST-2');
     $lastCarton = one('SELECT carton_code FROM carton_labels WHERE delivery_note_id = ?', [$secondNote]);
     step('load the final shipment', fn () => Db::row('sp_dispatch_scan', [$admin, $lastCarton, 0, null]));
     check('order A is DISPATCHED', one('SELECT status FROM sales_orders WHERE id = ?', [$orderA]) === 'DISPATCHED');
@@ -487,6 +491,15 @@ if ($salesU && $acctU && $opU) {
     Db::call('sp_notification_set_status', [$acctU, $payN, 'READ']);
     check('push targets: someone who already read it is not pushed to', !in_array($fcm('acct'), array_column(Db::rows('sp_push_targets', [$payN]), 'endpoint'), true));
     check('pending: unsent notifications are listed', (int) count(Db::rows('sp_push_pending', [200])) > 0);
+    $fresh=['id'=>one('SELECT UUID()')];
+    Db::pdo()->prepare("INSERT INTO notifications(id,title,message,priority,source_type) VALUES(?,'Delivery test','Retry','UPDATE','SYSTEM')")->execute([$fresh['id']]);
+    $targets=Db::rows('sp_push_targets',[$fresh['id']]);
+    check('delivery test has multiple browsers',count($targets)>1);
+    if (count($targets)>1) {
+        Db::call('sp_push_record',[$fresh['id'],$targets[0]['id']]);
+        $pendingIds=array_column(Db::rows('sp_push_targets',[$fresh['id']]),'id');
+        check('retry skips successful browser only',!in_array($targets[0]['id'],$pendingIds,true) && in_array($targets[1]['id'],$pendingIds,true));
+    }
     $res = Push::dispatchPending(500);
     check('dispatch (dry run): pushes go out and everything is marked sent', $res['sent'] > 0 && $res['failed'] === 0 && count(Db::rows('sp_push_pending', [200])) === 0, json_encode($res));
     check('dispatch marks a subscription as working', (int) one('SELECT COUNT(*) FROM push_subscriptions WHERE last_ok_at IS NOT NULL') >= 1);
@@ -573,6 +586,7 @@ $beforeRun=stock($rm);
 refuses('cannot start without material',$startRun,'issue each');
 refuses('reject cross-item lot',fn()=>$transfer('ISSUE',0.5,0,$fg),'lot');
 refuses('cannot issue beyond line',fn()=>$transfer('ISSUE',$target+1,0,$lot),'remaining');
+Db::pdo()->prepare("UPDATE sales_orders SET status='READY_TO_DISPATCH' WHERE id=?")->execute([$converted]);
 step('issue a receipt lot',fn()=>$transfer('ISSUE',0.5,0,$lot));
 refuses('repeated issue refused',fn()=>$transfer('ISSUE',0.5,0,$lot),'reload');
 refuses('generic return cannot move job stock',fn()=>Db::callOut('sp_machine_stock_return',[$admin,$machine,$rm,0.5,null]),'only has');
@@ -602,7 +616,9 @@ step('corrected carton gets new identity',fn()=>$box(2,9,'R-36'));
 step('post balance of line',fn()=>$record($planned-10,10));
 check('exact recipe and lots consumed',abs(stock($rm)-($beforeRun-$target))<0.0001
     && (int)one('SELECT COUNT(*) FROM v_run_lots WHERE job_id=? AND held=0 AND used_qty>0',[$run])===2);
+Db::pdo()->prepare("UPDATE sales_orders SET status='DISPATCH_PREP' WHERE id=?")->execute([$converted]);
 step('complete scheduled run',fn()=>Db::call('sp_job_card_set_status',[$admin,$run,'COMPLETED']));
+Db::pdo()->prepare("UPDATE sales_orders SET status='IN_PRODUCTION' WHERE id=?")->execute([$converted]);
 check('remaining output stays unboxed', (float)one('SELECT boxed FROM v_run_summary WHERE job_card_id=?',[$run])===9.0);
 // Simulate an already running scheduled job whose initial output predates lot tracking.
 $old = one('SELECT job_card_id FROM v_run_summary WHERE sales_order_id=? AND workstation_id=?',[$converted,$otherMachine]);
@@ -686,6 +702,14 @@ try {
     Db::pdo()->exec('SET timestamp=DEFAULT');
 }
 check('linked rework history and QC result',one('SELECT result_id FROM qc_rework WHERE report_id=?',[$rework])===$newReport && $queue()['verdict']==='HOLD');
+$scrapped=step('scrap scheduled batch',fn()=>$inspect($run,'SCRAP',[],'Batch destroyed'));
+Db::pdo()->prepare("INSERT INTO stock_ledger_entries(item_id,warehouse,quantity,movement_type,notes) VALUES(?,'MAIN',1000,'ADJUSTMENT_IN','Replacement test')")->execute([$rm]);
+$replace=fn()=>Db::call('sp_replace_scrap',[$admin,$scrapped,date('Y-m-d',strtotime('+100 days')),date('Y-m-d',strtotime('+101 days'))]);
+step('owner replaces scrapped batch',$replace);
+refuses('scrap replaced only once',$replace,'unreplaced');
+$replacementJob=one('SELECT j.id FROM replacement_runs r JOIN job_cards j ON j.work_order_id=r.replacement_wo WHERE r.report_id=?',[$scrapped]);
+check('replacement needs fresh material',(float)one('SELECT SUM(to_issue) FROM v_run_need WHERE job_id=?',[$replacementJob])>0);
+refuses('released dates cannot be cleared',fn()=>Db::call('sp_job_card_unplan',[$admin,$replacementJob]),'Reschedule');
 putenv('HPOS_PUSH_DRY_RUN');
 
 printf("\n%d passed, %d failed\n", $pass, $fail);

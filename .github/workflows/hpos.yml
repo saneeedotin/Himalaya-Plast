@@ -35,14 +35,14 @@ jobs:
           if ($LASTEXITCODE) { throw 'MySQL initialization failed' }
           $proc = Start-Process $bin.FullName -ArgumentList '--no-defaults', "--datadir=$data", '--port=33417', '--bind-address=127.0.0.1', '--mysqlx=OFF' -WindowStyle Hidden -PassThru
           try {
-            mysqladmin --no-defaults -h127.0.0.1 -P33417 -uroot --wait=30 ping
+            mysqladmin --no-defaults '--host=127.0.0.1' '--port=33417' '--user=root' --wait=30 ping
             if ($LASTEXITCODE) { throw 'MySQL did not start' }
             $env:HPOS_ADMIN_PASSWORD = [guid]::NewGuid().ToString()
             $env:HPOS_TEST_LOGIN = "$env:RUNNER_TEMP\test-login.txt"
             @('admin@himalayaplast.local',$env:HPOS_ADMIN_PASSWORD) | Set-Content $env:HPOS_TEST_LOGIN
-            php hpos-php/tools/install.php --host=127.0.0.1 --port=33417 --db=hpos_ci_test --admin-pass=
+            php hpos-php/tools/install.php '--host=127.0.0.1' --port=33417 --db=hpos_ci_test '--admin-pass='
             if ($LASTEXITCODE) { throw 'Install failed' }
-            python -B database/mysql/upgrades/hardening.py | mysql --no-defaults -h127.0.0.1 -P33417 -uroot hpos_ci_test
+            python -B database/mysql/upgrades/hardening.py | mysql --no-defaults '--host=127.0.0.1' '--port=33417' '--user=root' hpos_ci_test
             if ($LASTEXITCODE) { throw 'Migration failed' }
             $env:HPOS_CONFIG = "$env:RUNNER_TEMP\test.php"
             '<?php $c=require getcwd()."/hpos-php/config/config.php"; $c["db"]["user"]="root"; $c["db"]["pass"]=""; return $c;' | Set-Content $env:HPOS_CONFIG

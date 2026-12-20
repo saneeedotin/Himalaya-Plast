@@ -58,6 +58,14 @@ function can(string $resource, string $action = 'read'): bool
     return Auth::can($resource, $action);
 }
 
+// Keep sidebar links and searchable destinations subject to the same visibility rules.
+function visible_nav_items(array $group): array
+{
+    return array_values(array_filter($group['items'], static fn (array $item): bool =>
+        ($item['visible'] ?? true) && ($item['perm'] === null || can(...$item['perm']))
+    ));
+}
+
 function config(string $key, mixed $default = null): mixed
 {
     return Config::get($key, $default);

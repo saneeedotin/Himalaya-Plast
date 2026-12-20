@@ -129,6 +129,9 @@
     var timer = null, controller = null, sequence = 0, active = -1;
     var links = function () { return panel.querySelectorAll('a'); };
     var closePanel = function () {
+      clearTimeout(timer);
+      sequence++;
+      if (controller) { controller.abort(); controller = null; }
       panel.hidden = true; active = -1;
       searchInput.setAttribute('aria-expanded', 'false');
       searchInput.removeAttribute('aria-activedescendant');
@@ -162,12 +165,12 @@
       panel.appendChild(all);
       active = -1;
       panel.hidden = false;
+      panel.scrollTop = 0;
       searchInput.setAttribute('aria-expanded', 'true');
     };
     var run = function () {
       var q = searchInput.value.trim();
       if (q.length < 2) { closePanel(); return; }
-      if (controller) { controller.abort(); }
       controller = window.AbortController ? new AbortController() : null;
       var mine = ++sequence;
       fetch(suggestUrl + '?q=' + encodeURIComponent(q), { credentials: 'same-origin', headers: { Accept: 'application/json' }, signal: controller ? controller.signal : undefined })
@@ -175,9 +178,22 @@
         .then(function (data) { if (mine === sequence) { showPanel(data, q); } })
         .catch(function () { /* aborted or offline: leave the box as it is; Enter still opens the full page */ });
     };
-    searchInput.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(run, 180); });
-    searchInput.addEventListener('focus', function () { if (searchInput.value.trim().length >= 2 && panel.childNodes.length) { panel.hidden = false; searchInput.setAttribute('aria-expanded', 'true'); } });
+    searchInput.addEventListener('input', function () {
+      closePanel();
+      panel.textContent = '';
+      timer = setTimeout(run, 180);
+    });
+    searchInput.addEventListener('focus', function () {
+      if (searchInput.value.trim().length < 2) { return; }
+      if (panel.childNodes.length) {
+        panel.hidden = false;
+        searchInput.setAttribute('aria-expanded', 'true');
+      } else {
+        run();
+      }
+    });
     searchInput.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && panel.hidden) { closePanel(); return; }
       if (panel.hidden) { return; }
       if (e.key === 'ArrowDown') { e.preventDefault(); setActive(active + 1); }
       else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(active - 1); }

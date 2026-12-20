@@ -1,7 +1,7 @@
 <?php /** @var string $q @var array<string,list<array>> $groups @var ?string $message @var int $count @var array<string,string> $labels */ ?>
 <h1>Search</h1>
 <form method="get" action="<?= e(url('/search')) ?>" class="filter-row">
-  <div><?= field('q', 'Find', $q, ['maxlength' => 100, 'hint' => 'An order or invoice number, customer, item code, supplier, batch...']) ?></div>
+  <div><?= field('q', 'Find', $q, ['maxlength' => 100, 'hint' => 'Search by page, company name, GSTIN, phone, email or document number.']) ?></div>
   <button class="btn btn-primary" type="submit">Search</button>
 </form>
 <?php if ($message): ?><div class="alert alert-error" role="alert"><?= e($message) ?></div><?php endif; ?>

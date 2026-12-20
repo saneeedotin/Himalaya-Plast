@@ -177,11 +177,28 @@ try {
   $r = Get-Page $op "/search?q=FG$tag"
   Ok 'Operator: searching an item code still finds the item (Items right)' ($r.Content -match "/items/$($ids.fg)")
   # search-as-you-type (JSON behind the header box)
+  foreach ($case in @(@('Customers','/customers'), @('customer','/customers'), @('SUPPLIERS','/suppliers'), @('vendors','/suppliers'), @('clients','/customers'), @('inventory','/stock'), @('quality+control','/quality/machines'))) {
+    $query, $path = $case
+    $j = (Get-Page $s "/search/suggest?q=$query").Content | ConvertFrom-Json
+    Ok "suggest: $query opens $path" ($j.groups[0].label -eq 'Pages' -and $j.groups[0].items[0].url -eq $path)
+    $html = (Get-Page $s "/search?q=$query").Content
+    Ok "search: $query has a page result for $path" ($html -match "(?s)<h2>Pages</h2>.*?href=`"$path`"")
+  }
+  $j = (Get-Page $s "/search/suggest?q=Sup+$tag").Content | ConvertFrom-Json
+  Ok 'suggest: supplier name links to its record' ($j.groups[0].items[0].url -eq "/suppliers/$sup")
+  Ok 'search: supplier name links to its record' ((Get-Page $s "/search?q=Sup+$tag").Content -match "/suppliers/$sup")
+  foreach ($query in 'customers','suppliers','vendors','clients','inventory','users') {
+    $r = Get-Page $op "/search/suggest?q=$query"
+    Ok "suggest: operator cannot see restricted pages for $query" ($r.StatusCode -eq 200 -and $r.Content -notmatch '"url":"/(customers|suppliers|stock|users)"')
+    $r = Get-Page $op "/search?q=$query"
+    Ok "search: operator cannot see restricted pages for $query" ($r.StatusCode -eq 200 -and $r.Content -notmatch 'href="/(customers|suppliers|stock|users)"')
+  }
   $r = Get-Page $s "/search/suggest?q=$orderNo"; $j = $r.Content | ConvertFrom-Json
   Ok 'suggest: an order number gives JSON with the order under Sales orders' ($r.StatusCode -eq 200 -and ($j.groups | Where-Object { $_.label -eq 'Sales orders' }) -and $r.Content -match "/orders/$A")
   $r = Get-Page $s '/search/suggest?q=x'; $j = $r.Content | ConvertFrom-Json
   Ok 'suggest: one character gives no matches and the reason' ($j.message -match 'at least 2 characters' -and @($j.groups).Count -eq 0)
   $r = Get-Page $s "/search/suggest?q=Cust+$tag"; $j = $r.Content | ConvertFrom-Json
+  Ok 'suggest: matching customer precedes related orders' ($j.groups[0].items[0].url -eq "/customers/$cust")
   Ok 'suggest: a customer name finds the customer, with at most 4 rows a kind' ($r.Content -match "/customers/$cust" -and (@($j.groups | ForEach-Object { @($_.items).Count } | Where-Object { $_ -gt 4 }).Count -eq 0))
   $r = Get-Page $s "/search/suggest?q=op+$tag"
   Ok 'suggest: admin finds staff by name' ($r.Content -match '"label":"Staff"' -and $r.Content -match "op\.$t@test\.local")

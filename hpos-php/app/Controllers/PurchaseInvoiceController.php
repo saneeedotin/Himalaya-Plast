@@ -42,13 +42,13 @@ final class PurchaseInvoiceController extends Controller
             }
             $items = [];
             foreach ($lines as $l) {
-                if ($l['item_id'] === '' || !is_numeric($l['qty']) || (float) $l['qty'] <= 0 || !is_numeric($l['rate']) || (float) $l['rate'] < 0
-                    || ($l['tax_rate'] !== '' && (!is_numeric($l['tax_rate']) || (float) $l['tax_rate'] < 0 || (float) $l['tax_rate'] > 100))) {
-                    throw new AppError('Every line needs an item, a quantity above zero, a rate and a tax rate from 0 to 100.');
+                if ($l['item_id'] === '' || !preg_match('/^\d{1,13}(\.\d{1,3})?$/D', $l['qty']) || (float) $l['qty'] <= 0 || !preg_match('/^\d{1,14}(\.\d{1,2})?$/D', $l['rate'])
+                    || ($l['tax_rate'] !== '' && (!preg_match('/^\d{1,3}(\.\d{1,2})?$/D', $l['tax_rate']) || (float) $l['tax_rate'] > 100))) {
+                    throw new AppError('Every line needs an item, a quantity above zero, a rate and a tax rate from 0 to 100. Use up to three decimal places for quantity and two for rates.');
                 }
-                $items[] = ['itemId' => $l['item_id'], 'qty' => (float) $l['qty'], 'rate' => (float) $l['rate'], 'taxRate' => $l['tax_rate'] === '' ? 18.0 : (float) $l['tax_rate']];
+                $items[] = ['itemId' => $l['item_id'], 'qty' => $l['qty'], 'rate' => $l['rate'], 'taxRate' => $l['tax_rate'] === '' ? '18' : $l['tax_rate']];
             }
-            if (!$items && (!is_numeric($row['total_amount']) || (float) $row['total_amount'] <= 0)) {
+            if (!$items && (!preg_match('/^\d{1,14}(\.\d{1,2})?$/D', $row['total_amount']) || (float) $row['total_amount'] <= 0)) {
                 throw new AppError('Enter the lines from the bill, or just its total amount.');
             }
             $id = (string) Db::callOut('sp_purchase_invoice_create', [
@@ -57,7 +57,7 @@ final class PurchaseInvoiceController extends Controller
             ])[0];
             Flash::success('Supplier bill saved as a draft.');
             redirect('/purchase-invoices/' . $id);
-        }, 'purchase_invoices/form', $this->formData($row, $lines));
+        }, 'purchase_invoices/form', fn() => $this->formData($row, $lines));
     }
 
     public function show(array $p): void

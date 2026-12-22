@@ -22,9 +22,13 @@ try {
   # customers
   $r = Post $s '/customers/new' '/customers' @(@('name', "Cust $tag"), @('gstin', 'BADGST'))
   Ok 'customer: bad GSTIN shows an error, form kept' ($r.StatusCode -eq 422 -and $r.Content -match 'GSTIN' -and $r.Content -match "Cust $tag") "$($r.StatusCode)"
-  $r = Post $s '/customers/new' '/customers' @(@('name', "Cust $tag"), @('gstin', $gstin), @('email', 'a@b.co'), @('phone', '99'))
+  $r = Post $s '/customers/new' '/customers' @(@('name', "Cust $tag"), @('gstin', $gstin), @('email', 'a@b.co'), @('phone', '9876543210'))
   Ok 'customer: create redirects to detail' ($r.StatusCode -eq 303 -and (Loc $r) -match '/customers/[0-9a-f-]{36}') (Loc $r)
   $cid = Id (Loc $r)
+  $receipt = $s.RedirectUrl
+  Ok 'other tab cannot consume the saved message' ((Wrap ($s.GetAsync("$base/customers/$cid").GetAwaiter().GetResult())).Content -notmatch 'Customer created')
+  Ok 'redirect receives its own message' ((Get-Page $s "/customers/$cid").Content -match 'Customer created')
+  Ok 'replaying redirect does not repeat the message' ((Get-Page $s $receipt).Content -notmatch 'Customer created')
   $r = Post $s '/customers/new' '/customers' @(@('name', "Dup $tag"), @('gstin', $gstin))
   Ok 'customer: duplicate GSTIN is a readable error' ($r.StatusCode -eq 422 -and $r.Content -match 'already exists') "$($r.StatusCode)"
   $r = Get-Page $s "/customers/$cid"
@@ -118,7 +122,7 @@ try {
   $r = Post $o '/login' '/login' @(@('email', $email), @('password', 'Operator-Pass-123'))
   Ok 'operator can sign in' ($r.StatusCode -eq 303)
   $r = Get-Page $o '/'
-  Ok 'operator menu hides Users, Customers and BOMs' ($r.Content -notmatch '>Users<' -and $r.Content -notmatch '>Customers<' -and $r.Content -notmatch '>BOMs<' -and $r.Content -match '>Items<')
+  Ok 'operator menu hides Users, Customers and BOMs' ($r.Content -notmatch '>Users<' -and $r.Content -notmatch '>Customers<' -and $r.Content -notmatch '>BOMs<' -and $r.Content -match '(?s)>Dashboard<.*>Items \(Inventory\)<.*>Notifications<')
   foreach ($p in '/users', '/customers', '/boms', '/customers/new', '/items/new') {
     $r = Get-Page $o $p
     Ok "operator GET $p is 403" ($r.StatusCode -eq 403) "$($r.StatusCode)"

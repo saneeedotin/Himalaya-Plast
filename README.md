@@ -12,6 +12,8 @@ docs/          deploy guide, handover notes, permissions
 
 See [Order journey setup](docs/ORDER-JOURNEY-SETUP.md) for existing database upgrades, owner assignment, enquiry and quotation history, and local PO document reading.
 
+See [Factory trial fixes and retest guide](docs/FLOOR-FEEDBACK.md) for the database upgrade, packaging setup and partial dispatch checks.
+
 ## Quick start (about five minutes)
 
 You need PHP 8 and MySQL 8 installed first. The exact list, with how to check each one, is in

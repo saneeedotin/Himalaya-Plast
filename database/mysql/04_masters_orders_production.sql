@@ -12,6 +12,16 @@ DELIMITER $$
 -- MASTERS
 -- =============================================================================
 
+DROP PROCEDURE IF EXISTS sp_check_party_phone $$
+CREATE PROCEDURE sp_check_party_phone(IN p_phone VARCHAR(40))
+BEGIN
+  IF NULLIF(TRIM(p_phone),'') IS NOT NULL AND
+    (TRIM(p_phone) NOT REGEXP '^[+]?[0-9() -]+$' OR
+     CHAR_LENGTH(REGEXP_REPLACE(p_phone,'[^0-9]','')) NOT BETWEEN 7 AND 15) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Use 7 to 15 phone digits, with optional spaces, parentheses, hyphens and a leading +.';
+  END IF;
+END $$
+
 -- Create (p_id NULL) or update (p_id set).  Returns the id in p_out_id.
 DROP PROCEDURE IF EXISTS sp_customer_save $$
 CREATE PROCEDURE sp_customer_save(
@@ -20,12 +30,14 @@ CREATE PROCEDURE sp_customer_save(
 BEGIN
   IF p_id IS NULL THEN
     CALL sp_require_permission(p_actor, 'Customers', 'create');
+    CALL sp_check_party_phone(p_phone);
     SET p_out_id = UUID();
     INSERT INTO customers (id, name, gstin, email, phone)
     VALUES (p_out_id, p_name, NULLIF(p_gstin,''), NULLIF(p_email,''), NULLIF(p_phone,''));
     CALL sp_audit(p_actor, 'CUSTOMER_CREATED', NULL, JSON_OBJECT('customerId', p_out_id));
   ELSE
     CALL sp_require_permission(p_actor, 'Customers', 'update');
+    CALL sp_check_party_phone(p_phone);
     UPDATE customers SET name = p_name, gstin = NULLIF(p_gstin,''),
            email = NULLIF(p_email,''), phone = NULLIF(p_phone,'')
      WHERE id = p_id;
@@ -85,11 +97,13 @@ CREATE PROCEDURE sp_supplier_save(
 BEGIN
   IF p_id IS NULL THEN
     CALL sp_require_permission(p_actor, 'Suppliers', 'create');
+    CALL sp_check_party_phone(p_phone);
     SET p_out_id = UUID();
     INSERT INTO suppliers (id, name, gstin, email, phone, status)
     VALUES (p_out_id, p_name, NULLIF(p_gstin,''), NULLIF(p_email,''), NULLIF(p_phone,''), IFNULL(p_status,'ACTIVE'));
   ELSE
     CALL sp_require_permission(p_actor, 'Suppliers', 'update');
+    CALL sp_check_party_phone(p_phone);
     UPDATE suppliers SET name = p_name, gstin = NULLIF(p_gstin,''), email = NULLIF(p_email,''),
            phone = NULLIF(p_phone,''), status = IFNULL(p_status, status)
      WHERE id = p_id;
@@ -142,6 +156,11 @@ BEGIN
             IFNULL(p_standard_cost,0), IFNULL(p_min_stock,0), p_qc_template);
   ELSE
     CALL sp_require_permission(p_actor, 'Items', 'update');
+    IF EXISTS(SELECT 1 FROM carton_materials m JOIN items i ON i.id=m.item_id
+        WHERE (m.product_id=p_id AND p_category<>'FINISHED_GOODS')
+           OR (m.item_id=p_id AND (p_category<>'PACKAGING' OR i.uom<>p_uom))) THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Remove the carton material setup before changing its category or stock unit.';
+    END IF;
     UPDATE items SET code = p_code, name = p_name, category = p_category, uom = p_uom,
            hsn_code = NULLIF(p_hsn,''), standard_cost = IFNULL(p_standard_cost,0),
            min_stock_level = IFNULL(p_min_stock,0), qc_template = p_qc_template
@@ -237,6 +256,9 @@ BEGIN
   END IF;
 
   START TRANSACTION;
+    IF NOT EXISTS(SELECT 1 FROM items WHERE id=p_fg_item_id FOR UPDATE) THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Choose a finished product.';
+    END IF;
     IF p_id IS NULL THEN
       SET p_out_id = UUID();
       INSERT INTO boms (id, name, fg_item_id, output_qty, scrap_factor)
@@ -257,6 +279,10 @@ BEGIN
       JOIN items i ON i.id = (jt.rm_item_id COLLATE utf8mb4_unicode_ci);
     IF ROW_COUNT() <> v_expected THEN
       SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'One or more BOM raw materials were not found';
+    END IF;
+    IF EXISTS(SELECT 1 FROM bom_items b JOIN carton_materials m ON m.item_id=b.rm_item_id
+      WHERE b.bom_id=p_out_id AND m.product_id=p_fg_item_id) THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='A carton material cannot also be consumed through the production recipe.';
     END IF;
   COMMIT;
 END $$
@@ -290,7 +316,7 @@ BEGIN
   DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
 
   CALL sp_require_permission(p_actor, 'SalesOrders', 'create');
-  -- Imports commit the document, order and approval request together. The unique
+  -- Manual and uploaded POs commit the order and approval request together. The unique
   -- file and customer PO keys roll back a competing submission, including its SO.
   IF JSON_TYPE(p_items)='OBJECT' THEN
     CALL sp_require_permission(p_actor,'SalesOrders','update');
@@ -300,9 +326,15 @@ BEGIN
     SET v_date=JSON_UNQUOTE(JSON_EXTRACT(v_intake,'$.date'));
     SET p_items=JSON_EXTRACT(p_items,'$.lines');
     SET v_expected=COALESCE(JSON_LENGTH(p_items),0);
-    IF v_ref IS NULL OR v_date IS NULL OR p_customer_id IS NULL OR
-        NOT EXISTS(SELECT 1 FROM customer_po_files WHERE id=v_file) THEN
-      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='A customer PO needs a valid document, customer, number and date';
+    IF v_ref IS NULL OR v_date IS NULL OR p_customer_id IS NULL THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='A customer PO needs a customer, number and date.';
+    END IF;
+    IF (v_file IS NOT NULL OR COALESCE(JSON_UNQUOTE(JSON_EXTRACT(v_intake,'$.source')),'')<>'manual')
+        AND NOT EXISTS(SELECT 1 FROM customer_po_files WHERE id=v_file) THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Choose a valid customer PO document.';
+    END IF;
+    IF v_date>CURDATE() THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Customer PO date cannot be in the future.';
     END IF;
     IF EXISTS(SELECT 1 FROM customer_pos WHERE customer_id=p_customer_id AND po_number=v_ref) THEN
       SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='This customer PO is already linked to an order. Review the existing order instead.';
@@ -341,7 +373,7 @@ BEGIN
       SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'One or more order items were not found';
     END IF;
     INSERT INTO order_events(order_id,actor_id,action) VALUES(p_out_id,p_actor,'CREATED');
-    IF v_file IS NOT NULL THEN
+    IF v_intake IS NOT NULL THEN
       INSERT INTO customer_pos(order_id,customer_id,po_number,po_date,file_id)
       VALUES(p_out_id,p_customer_id,v_ref,v_date,v_file);
       UPDATE sales_orders SET status='PENDING_APPROVAL' WHERE id=p_out_id;

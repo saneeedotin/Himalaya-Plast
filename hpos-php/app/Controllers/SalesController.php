@@ -126,6 +126,9 @@ final class SalesController extends Controller
         if ($data['enquiry']['order_id']) {
             redirect('/orders/' . $data['enquiry']['order_id']);
         }
+        if (!$data['quote'] && mb_strlen($data['enquiry']['requirement']) <= 500) {
+            $data['lines'] = [['qty'=>$data['enquiry']['metres'], 'specification'=>$data['enquiry']['requirement']]];
+        }
         $this->render('sales/prepare', $data);
     }
 

@@ -14,6 +14,7 @@ declare(strict_types=1);
 return [
     ['group' => null, 'items' => [
         ['label' => 'Dashboard', 'path' => '/', 'perm' => null, 'match' => [], 'icon' => 'layout-grid'],
+        ['label' => 'Items (Inventory)', 'path' => '/items',         'perm' => ['Items', 'read'], 'icon' => 'box'],
         ['label' => 'Notifications', 'path' => '/notifications', 'perm' => null, 'icon' => 'bell'],
     ]],
     ['stage' => 1, 'items' => [
@@ -77,7 +78,6 @@ return [
         ['label' => 'Exports',            'path' => '/exports',        'perm' => ['Accounts', 'read'], 'icon' => 'download'],
     ]],
     ['group' => 'Setup & admin', 'collapsed' => true, 'items' => [
-        ['label' => 'Items',        'path' => '/items',         'perm' => ['Items', 'read'], 'icon' => 'box'],
         ['label' => 'Bills of materials', 'path' => '/boms',   'perm' => ['BOMs', 'read'], 'icon' => 'workflow'],
         ['label' => 'Workstations', 'path' => '/workstations', 'perm' => ['Workstations', 'read'], 'match' => ['/dies'], 'icon' => 'server'],
         ['label' => 'Chart of accounts', 'path' => '/books/accounts', 'perm' => ['Accounts', 'read'], 'match' => ['/books/opening'], 'icon' => 'layers'],

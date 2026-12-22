@@ -90,6 +90,25 @@ BEGIN
     WHERE e.id=p_id AND l.revision=COALESCE(p_revision,e.revision) ORDER BY line_no;
 END $$
 
+-- Serialize duplicate checks for a customer, including concurrent submissions.
+DROP PROCEDURE IF EXISTS sp_check_open_enquiry $$
+CREATE PROCEDURE sp_check_open_enquiry(IN p_actor CHAR(36), IN p_id CHAR(36), IN p_customer CHAR(36), IN p_contact VARCHAR(190),
+  IN p_channel VARCHAR(30), IN p_requirement VARCHAR(1500), IN p_metres DECIMAL(16,3), IN p_requested DATE)
+BEGIN
+  DECLARE v_customer CHAR(36);
+  CALL sp_require_permission(p_actor,'SalesOrders',IF(p_id IS NULL,'create','update'));
+  IF TRIM(p_contact) REGEXP '^[+0-9() -]+$' THEN
+    IF CHAR_LENGTH(TRIM(p_contact))>40 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Check the phone number.'; END IF;
+    CALL sp_check_party_phone(TRIM(p_contact));
+  END IF;
+  SELECT id INTO v_customer FROM customers WHERE id=p_customer FOR UPDATE;
+  IF EXISTS(SELECT 1 FROM sales_enquiries WHERE customer_id=v_customer AND order_id IS NULL
+    AND NOT (id <=> p_id) AND TRIM(contact)=TRIM(p_contact) AND TRIM(channel)=TRIM(p_channel)
+    AND TRIM(requirement)=TRIM(p_requirement) AND (metres <=> p_metres) AND (requested_date <=> p_requested)) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='An identical open enquiry already exists. Open it from Enquiries.';
+  END IF;
+END $$
+
 DROP PROCEDURE IF EXISTS sp_enquiry_create $$
 CREATE PROCEDURE sp_enquiry_create(IN p_actor CHAR(36), IN p_customer CHAR(36), IN p_contact VARCHAR(190),
   IN p_channel VARCHAR(30), IN p_requirement VARCHAR(1500), IN p_metres DECIMAL(16,3), IN p_requested DATE)
@@ -103,6 +122,7 @@ BEGIN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Choose a customer and enter the contact, source and requirement. Estimated metres must be positive.';
   END IF;
   START TRANSACTION;
+    CALL sp_check_open_enquiry(p_actor,NULL,p_customer,p_contact,p_channel,p_requirement,p_metres,p_requested);
     CALL sp_next_doc_no('ENQ',v_no);
     INSERT INTO sales_enquiries(id,enquiry_number,customer_id,contact,channel,requirement,metres,requested_date,created_by)
       VALUES(v_id,v_no,p_customer,p_contact,p_channel,p_requirement,p_metres,p_requested,p_actor);
@@ -184,6 +204,9 @@ BEGIN
   CALL sp_require_permission(p_actor,'SalesOrders','update');
   IF NULLIF(TRIM(p_ref),'') IS NULL OR p_date IS NULL THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Enter the customer PO number and date.';
+  END IF;
+  IF p_date>CURDATE() THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Customer PO date cannot be in the future.';
   END IF;
   START TRANSACTION;
     SELECT revision,customer_id INTO v_rev,v_customer FROM sales_enquiries WHERE id=p_id AND order_id IS NULL FOR UPDATE;

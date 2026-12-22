@@ -89,6 +89,23 @@ $csrf = App\Core\Csrf::field();
 
 <?php if ($scheduled): ?>
 <h2 id="materials">Job materials</h2>
+<?php if ($canMove && !$complete && $issuePlan): ?>
+<section class="card">
+  <h3>Issue remaining materials</h3>
+  <p>Check the lots going to <?= e($job['workstation_code']) ?>. To change a lot or issue less, use the individual forms below.</p>
+  <ul>
+    <?php foreach ($issuePlan as $line): ?>
+      <li><?= e($line['code'].' · '.$line['lot'].' · '.$number($line['qty']).' '.$line['unit']) ?></li>
+    <?php endforeach; ?>
+  </ul>
+  <form method="post" action="<?= e(url($stockPath)) ?>" data-confirm="Confirm these lots and quantities were issued to the machine?">
+    <?= $csrf ?><input type="hidden" name="back" value="<?= e($back) ?>">
+    <input type="hidden" name="kind" value="ISSUE_ALL">
+    <input type="hidden" name="plan" value="<?= e(json_encode($issuePlan, JSON_THROW_ON_ERROR)) ?>">
+    <button class="btn btn-primary">Issue all to <?= e($job['workstation_code']) ?></button>
+  </form>
+</section>
+<?php endif; ?>
 <?php foreach ($needs as $n):
     $item = $n['item_id'];
     $unit = e($n['uom']);
@@ -145,15 +162,26 @@ $csrf = App\Core\Csrf::field();
   <?php elseif (!$job['batch_id'] || (float)$job['good_qty']===0.0): ?>
     <p>Record good metres to create the batch and add cartons.</p>
   <?php elseif ($canLog && $left>0): ?>
+    <?php
+      $length = $previousBox ? trim_zeros(min($left,(float)$previousBox['metres'])) : '';
+      $next = '';
+      if (preg_match('/^(.*?)([0-9]{1,12})$/D', $previousBox['printed_ref'] ?? '', $match) && !preg_match('/[0-9]$/D',$match[1])) {
+          $next = $match[1].str_pad((string)((int)$match[2]+1),strlen($match[2]),'0',STR_PAD_LEFT);
+          if (mb_strlen($next)>60) $next='';
+      }
+    ?>
+    <p class="hint">Check the suggested length and printed number against this carton. Enter its measured weight. Leave the printed number blank to use only the automatic HPOS serial.</p>
     <form method="post" class="run-form" action="<?= e(url("/job-cards/$id/cartons")) ?>">
       <?= $csrf ?><input type="hidden" name="revision" value="<?= (int)$job['revision'] ?>">
-      <div><?= field('printed','Printed serial (optional)','',['maxlength'=>60]) ?></div>
-      <div><?= field('metres','Length (m)','',$decimal+['max'=>$left]) ?></div>
+      <div><?= field('printed','Printed serial (optional)',$next,['maxlength'=>60]) ?></div>
+      <div><?= field('metres','Length (m)',$length,$decimal+['max'=>$left]) ?></div>
       <div><?= field('weight','Weight (kg)','',$decimal+['max'=>'999999999.999']) ?></div>
       <button class="btn btn-primary">Add carton</button>
     </form>
   <?php elseif ($left<=0): ?><p>All recorded metres are assigned to cartons.</p><?php endif; ?>
-  <?php foreach ($boxes as $b): ?>
+  <?php if ($serial): ?><a class="btn" href="<?= e(url($runPath.'#cartons')) ?>">All cartons on this run</a><?php endif; ?>
+  <?= register_pages($runPath,$page,$boxes,'#cartons') ?>
+  <?php foreach (array_slice($boxes,0,100) as $b): ?>
     <div class="run-line" id="<?= e($b['serial']) ?>">
       <div><strong><?= e($b['serial']) ?></strong><?= $b['printed_ref'] ? ' · '.e($b['printed_ref']) : '' ?>
         <small><?= e(fmt_dt($b['created_at']).' · '.$b['name']) ?></small></div>

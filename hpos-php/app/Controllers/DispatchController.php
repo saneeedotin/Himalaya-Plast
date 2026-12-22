@@ -61,8 +61,12 @@ final class DispatchController extends Controller
 
     public function show(array $p): void
     {
-        [$dn, $cartons] = $this->load($p['id']);
-        $this->render('dispatch/show', ['title' => $dn['dn_number'], 'dn' => $dn, 'cartons' => $cartons]);
+        $label = $this->idParam('label');
+        $page = $label ? 1 : $this->pageNumber();
+        $sets = Db::call('sp_delivery_note_page', [$this->uid(),$p['id'],($page-1)*100,$label ?: null]);
+        $dn = $this->must($sets[0][0] ?? null);
+        $cartons = $sets[1] ?? [];
+        $this->render('dispatch/show', ['label'=>$label, 'page'=>$page, 'title' => $dn['dn_number'], 'dn' => $dn, 'cartons' => $cartons]);
     }
 
     public function labels(array $p): void
@@ -104,7 +108,7 @@ final class DispatchController extends Controller
 
     /**
      * Mark cartons as loaded on the vehicle, by ticking them on the delivery note (no scanner needed). Each carton goes
-     * through the same procedure as a scan, so stock leaves, and the note and order become Dispatched with the last one.
+     * through the same procedure as a scan, so stock leaves, and the last scan closes this note. The order stays open until fulfilled.
      */
     public function loadCartons(array $p): void
     {

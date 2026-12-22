@@ -14,6 +14,7 @@ BEGIN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Check the customer, contact, source, requirement and estimated metres.';
   END IF;
   START TRANSACTION;
+  CALL sp_check_open_enquiry(p_actor,p_id,p_customer,p_contact,p_channel,p_requirement,p_metres,p_date);
   SELECT revision INTO v_rev FROM sales_enquiries WHERE id=p_id AND order_id IS NULL FOR UPDATE;
   IF v_rev IS NULL OR v_rev<>0 THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='This enquiry is already quoted. Revise the quotation instead.';

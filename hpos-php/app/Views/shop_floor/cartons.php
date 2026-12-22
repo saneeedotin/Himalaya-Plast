@@ -9,7 +9,7 @@
   <button class="btn btn-primary">Search</button>
   <?php if ($query !== ''): ?><a class="btn" href="<?= e(url('/production/cartons')) ?>">Clear</a><?php endif; ?>
 </form>
-<?php if (count($rows)>100): ?><p>Showing the latest 100 matches. Narrow the search to see older cartons.</p><?php endif; ?>
+<?= register_pages('/production/cartons?q='.rawurlencode($query),$page,$rows) ?>
 <?php if (!$rows): ?>
   <section class="card">
     <h2><?= $query !== '' ? 'No matching cartons' : 'No production cartons yet' ?></h2>
@@ -30,7 +30,7 @@
           <td class="num"><?= e(trim_zeros($r['metres'])) ?></td>
           <td class="num"><?= e(trim_zeros($r['weight_kg'])) ?></td>
           <td><?= e($r['name']) ?><br><small><?= e(fmt_dt($r['created_at'])) ?></small></td>
-          <td class="row-tools"><a class="btn" href="<?= e(url('/job-cards/'.$r['job_id'].'/run#'.$r['serial'])) ?>">View run</a>
+          <td class="row-tools"><a class="btn" href="<?= e(url('/job-cards/'.$r['job_id'].'/run?carton='.rawurlencode($r['serial']).'#'.$r['serial'])) ?>">View run</a>
             <?php if (can('Dispatch') && $r['sales_order_id']): ?><a class="btn" href="<?= e(url('/packing/'.$r['sales_order_id'])) ?>">Packing</a><?php endif; ?>
           </td>
         </tr>

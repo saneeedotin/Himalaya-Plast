@@ -1,7 +1,8 @@
 <?php /** @var array $dn @var list<array> $cartons */
 $id = $dn['id'];
-$scanned = count(array_filter($cartons, static fn (array $c): bool => (int) $c['scanned'] === 1));
-$qty = array_sum(array_map(static fn (array $c): float => (float) $c['quantity'], $cartons));
+$scanned = (int)$dn['scanned_cartons'];
+$total = (int)$dn['total_cartons'];
+$qty = $dn['total_qty'];
 $draft = $dn['status'] === 'DRAFT'; ?>
 <div class="page-head">
   <h1><?= e($dn['dn_number']) ?> <?= status_pill($dn['status']) ?></h1>
@@ -15,7 +16,7 @@ $draft = $dn['status'] === 'DRAFT'; ?>
   <dl class="facts">
     <div><dt>Order</dt><dd><a href="<?= e(url('/orders/' . $dn['sales_order_id'])) ?>"><?= e($dn['order_number']) ?></a></dd></div>
     <div><dt>Customer</dt><dd><?= e($dn['customer_name']) ?></dd></div>
-    <div><dt>Cartons loaded</dt><dd><?= $scanned ?> / <?= count($cartons) ?></dd></div>
+    <div><dt>Cartons loaded</dt><dd><?= $scanned ?> / <?= $total ?></dd></div>
     <div><dt>Total quantity</dt><dd><?= e(trim_zeros(fmt_num($qty,3))) ?> m</dd></div>
     <?php if ($dn['weight_kg']!==null): ?>
       <div><dt>Verified weight</dt><dd><?= e(trim_zeros(fmt_num($dn['weight_kg'],3))) ?> kg</dd></div>
@@ -28,13 +29,15 @@ $draft = $dn['status'] === 'DRAFT'; ?>
   </dl>
 </section>
 
-<?php $canLoad = can('Dispatch', 'scan') && $scanned < count($cartons); ?>
+<?php if ($label): ?><a href="<?= e(url('/dispatch/'.$id)) ?>">View all cartons</a><?php endif; ?>
+<?= register_pages('/dispatch/'.$id,$page,$cartons) ?>
+<?php $canLoad = can('Dispatch', 'scan') && $scanned < $total; ?>
 <?php if ($canLoad): ?><form method="post" action="<?= e(url("/dispatch/$id/load")) ?>"><?= App\Core\Csrf::field() ?><?php endif; ?>
 <div class="card flush">
 <table class="table">
   <thead><tr><?php if ($canLoad): ?><th>Load</th><?php endif; ?><th>Carton</th><th>Batch</th><th>Item</th><th class="num">Metres</th><th>Loaded</th></tr></thead>
   <tbody>
-  <?php foreach ($cartons as $c): $isLoaded = (int) $c['scanned'] === 1; ?>
+  <?php foreach (array_slice($cartons,0,100) as $c): $isLoaded = (int) $c['scanned'] === 1; ?>
     <tr>
       <?php if ($canLoad): ?><td><?php if (!$isLoaded): ?><input type="checkbox" name="cartons[]" value="<?= e($c['carton_code']) ?>" aria-label="Load carton <?= e($c['carton_code']) ?>"><?php endif; ?></td><?php endif; ?>
       <td><?= e($c['carton_code']) ?></td><td><?= e($c['batch_number']) ?>
@@ -51,9 +54,9 @@ $draft = $dn['status'] === 'DRAFT'; ?>
 <?php if ($canLoad): ?>
   <div class="form-actions">
     <button class="btn btn-primary" type="submit">Mark ticked cartons as loaded</button>
-    <button class="btn" type="submit" name="all" value="1">Mark all as loaded</button>
+    <?php if (!$label): ?><button class="btn" type="submit" name="all" value="1">Mark all as loaded<?= $total>100 ? ' (entire delivery note)' : '' ?></button><?php endif; ?>
   </div>
-  <p class="hint">Loading a carton takes its metres out of stock. When the last carton is loaded the delivery note and the order become Dispatched.</p>
+  <p class="hint">Loading a carton takes its metres out of stock. The last scan closes this delivery note. A partially shipped order stays open for the next shipment.</p>
 </form>
 <?php endif; ?>
 

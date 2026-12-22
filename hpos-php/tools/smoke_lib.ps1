@@ -30,14 +30,25 @@ function Send($s, $method, $path, $pairs = @()) {
     $req = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Post, "$base$path")
     $req.Content = $content
     $req.Headers.Referrer = [uri]"$base$($global:formPage)"
-    return Wrap ($s.SendAsync($req).GetAwaiter().GetResult())
+    $result = Wrap ($s.SendAsync($req).GetAwaiter().GetResult())
+    # Match the app's clean address bar while retaining the actual redirect for the destination GET.
+    if ($result.Location -match '[?&]_flash=[a-f0-9]{32}') {
+      $s | Add-Member -Force -NotePropertyName RedirectUrl -NotePropertyValue $result.Location
+      $result.Location = $result.Location -replace '[?&]_flash=[a-f0-9]{32}', ''
+      $s | Add-Member -Force -NotePropertyName RedirectPath -NotePropertyValue ($result.Location -split '#')[0]
+    }
+    return $result
+  }
+  if ($s.RedirectUrl -and $s.RedirectPath -eq ($path -split '#')[0]) {
+    $path = $s.RedirectUrl
+    $s.RedirectUrl = $null
   }
   Wrap ($s.GetAsync("$base$path").GetAwaiter().GetResult())
 }
 function Get-Page($s, $path) { $global:formPage = $path; Send $s 'GET' $path }
 function Post($s, $formPage, $path, $pairs) { $global:formPage = $formPage; Send $s 'POST' $path $pairs }
 function Loc($r) { $r.Location }
-function Id($loc) { ($loc -split '/')[-1] }
+function Id($loc) { (($loc -split '[?#]')[0] -split '/')[-1] }
 
 function Submit-PlannedOrder($session, $order) {
   $page = "/orders/$order"

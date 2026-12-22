@@ -40,19 +40,19 @@ try {
   Ok 'receive screen: also reachable at /stock/receive' ((Get-Page $s '/stock/receive').StatusCode -eq 200)
   $r = Post $s '/scan/receive' '/scan/receive' @(@('item_code', "RA$tag"), @('qty', '30'), @('barcode', "BAG-$tag-1"))
   Ok 'receive: first bag' ($r.StatusCode -eq 303 -and $r.Location -match 'stock/receive')
-  $r = Get-Page $s '/scan/receive'
+  $r = Get-Page $s $r.Location
   Ok 'receive: success message names the batch' ((Flash-Of $r.Content) -match "BATCH-RM-BAG-$tag-1")
   Post $s '/scan/receive' '/scan/receive' @(@('item_code', "RB$tag"), @('qty', '10'), @('barcode', "BAG-$tag-2")) | Out-Null
   Post $s '/scan/receive' '/scan/receive' @(@('item_code', "RC$tag"), @('qty', '10'), @('barcode', "BAG-$tag-3")) | Out-Null
   Post $s '/scan/receive' '/scan/receive' @(@('item_code', "RA$tag"), @('qty', '30'), @('barcode', "BAG-$tag-1"))  | Out-Null
   $r = Get-Page $s '/scan/receive'
   Ok 'receive: the same barcode twice is refused' ((Flash-Of $r.Content) -match 'already been received')
-  Post $s '/stock/receive' '/stock/receive' @(@('item_code', "RA$tag"), @('bags', '3'), @('qty', '10'), @('lot', '')) | Out-Null
-  Ok 'receive: no lot reference needed, the lot is numbered and 3 bags of 10 make 30' ((Flash-Of (Get-Page $s '/stock/receive').Content) -match 'Received 30 of .* as lot BATCH-RM-\d{4}-\d{5}')
+  $r = Post $s '/stock/receive' '/stock/receive' @(@('item_code', "RA$tag"), @('bags', '3'), @('qty', '10'), @('lot', ''))
+  Ok 'receive: no lot reference needed, the lot is numbered and 3 bags of 10 make 30' ((Flash-Of (Get-Page $s $r.Location).Content) -match 'Received 30 of .* as lot BATCH-RM-\d{4}-\d{5}')
   Post $s '/stock/receive' '/stock/receive' @(@('item_code', "RA$tag"), @('bags', '0'), @('qty', '10')) | Out-Null
   Ok 'receive: zero bags is refused' ((Flash-Of (Get-Page $s '/stock/receive').Content) -match 'number of bags')
-  Post $s '/stock/receive' '/stock/receive' @(@('item_code', "RA$tag"), @('bags', '2'), @('qty', '5'), @('lot', "LOT-$tag-A")) | Out-Null
-  Ok 'receive: a supplier lot reference names the lot' ((Flash-Of (Get-Page $s '/stock/receive').Content) -match "as lot BATCH-RM-LOT-$tag-A")
+  $r = Post $s '/stock/receive' '/stock/receive' @(@('item_code', "RA$tag"), @('bags', '2'), @('qty', '5'), @('lot', "LOT-$tag-A"))
+  Ok 'receive: a supplier lot reference names the lot' ((Flash-Of (Get-Page $s $r.Location).Content) -match "as lot BATCH-RM-LOT-$tag-A")
   Post $s '/scan/receive' '/scan/receive' @(@('item_code', "RA$tag"), @('qty', '0'), @('barcode', "BAG-$tag-9")) | Out-Null
   Ok 'receive: zero weight is refused' ((Flash-Of (Get-Page $s '/scan/receive').Content) -match 'above zero')
 

@@ -120,6 +120,10 @@ try {
   Ok 'invoice list: status filter' ($r.Content -match 'INV-\d{4}-\d{5}')
 
   # purchase invoices
+  $r = Post $s '/purchase-invoices/new' '/purchase-invoices' (@(, @('supplier_id', $sup)) + (Lines @(@($ids.rm,'1080','5','18'),@($ids.rm,'0.5','100','0'))))
+  Ok 'supplier bill with two lines and mixed tax rates' ($r.StatusCode -eq 303 -and (Get-Page $s $r.Location).Content -match '6,422.00')
+  $r = Post $s '/purchase-invoices/new' '/purchase-invoices' (@(, @('supplier_id', $sup)) + (Lines @(, @($ids.rm,'9999999999999','500','18'))))
+  Ok 'oversized bill line returns a form error' ($r.StatusCode -eq 422 -and $r.Content -match 'too large')
   $r = Post $s '/purchase-invoices/new' '/purchase-invoices' @(@('supplier_id', ''))
   Ok 'bill: no supplier is refused' ($r.StatusCode -eq 422 -and $r.Content -match 'Choose a supplier')
   $r = Post $s '/purchase-invoices/new' '/purchase-invoices' @(@('supplier_id', $sup), @('total_amount', ''))
@@ -145,7 +149,7 @@ try {
   Ok 'payment form: a payment tied to an invoice through the picker settles it (390 -> 300)' ((Get-Page $s "/purchase-invoices/$pb2").Content -match '300.00')
   Post $s '/payments/new' '/payments' @(@('party_type', 'CUSTOMER'), @('party_id', $cust1), @('invoice_ref', "P:$pb2"), @('mode', 'CASH'), @('amount', '1'), @('payment_date', $today), @('post_now', '1')) | Out-Null
   Ok 'payment form: a bill picked for a customer payment is ignored, not applied' ((Get-Page $s "/purchase-invoices/$pb2").Content -match '300.00')
-  Post $s '/purchase-invoices' "/purchase-invoices/$pb2/cancel" @() | Out-Null
+  Post $s "/purchase-invoices/$pb2" "/purchase-invoices/$pb2/cancel" @() | Out-Null
   Ok 'bill: cannot be cancelled while it has posted payments' ((Flash-Of (Get-Page $s "/purchase-invoices/$pb2").Content) -match 'cancel the payments first')
   Post $s '/purchase-invoices' "/purchase-invoices/$pb1/cancel" @() | Out-Null
   Ok 'bill: a draft can be cancelled' ((Get-Page $s "/purchase-invoices/$pb1").Content -match 'Cancelled')

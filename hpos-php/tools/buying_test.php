@@ -101,6 +101,9 @@ $b = material('RMB', 1000, 100);        // 100 days
 $c = material('RMC', 100, 100);         // 10 days
 $d = material('RMD', 100, 0, 500);      // no usage, below its minimum
 $e = material('RME', 0, 0);             // never used
+$burst = material('BURST', 700, 0);
+Db::pdo()->prepare("INSERT INTO stock_ledger_entries(item_id,quantity,movement_type) VALUES(?,700,'CONSUMPTION')")->execute([$burst]);
+check('a single day does not become a full daily forecast', (float)advice($burst)['daily_use']===100.0);
 $rA = advice($a);
 check('usage is 10 a day (100 kg over the 10 days since it was first used)', (float) $rA['daily_use'] === 10.0);
 check('days left is stock over usage: 50 / 10 = 5', (float) $rA['days_left'] === 5.0);
@@ -144,6 +147,11 @@ refuses('no supplier is refused', fn () => Db::callOut('sp_buying_create_po', [$
 refuses('a zero quantity is refused', fn () => Db::callOut('sp_buying_create_po', [$admin, $sup, json_encode([['itemId' => $a, 'qty' => 0]])]), 'above zero');
 $fg = Db::callOut('sp_item_save', [$admin, null, "AFG-$tag", "Advice FG $tag", 'FINISHED_GOODS', 'M', null, 0, 0, null])[0];
 refuses('a finished-goods item is refused', fn () => Db::callOut('sp_buying_create_po', [$admin, $sup, json_encode([['itemId' => $fg, 'qty' => 5]])]), 'raw material or packaging');
+refuses('repeated line rejected before posting', fn()=>Db::callOut('sp_buying_create_po',[$admin,$sup,json_encode([
+    ['itemId'=>$a,'qty'=>1], ['itemId'=>$a,'qty'=>1]])]), 'one line');
+refuses('oversized PO amount gives a readable error', fn()=>Db::callOut('sp_buying_create_po',[$admin,$sup,json_encode([
+    ['itemId'=>$a,'qty'=>'9999999999999']])]),'too large');
+check('failed PO lines roll back the draft', (int)one('SELECT COUNT(*) FROM purchase_orders')===$before);
 $newPo = step('a draft purchase order is created from the ticked lines', fn () => Db::callOut('sp_buying_create_po', [$admin, $sup2, json_encode([['itemId' => $a, 'qty' => 160], ['itemId' => $c, 'qty' => 80]])])[0]);
 $lines = Db::pdo()->query("SELECT item_id, qty, rate FROM purchase_order_items WHERE purchase_order_id = '$newPo'")->fetchAll(PDO::FETCH_ASSOC);
 check('it is a draft for the chosen supplier with both lines at the standard cost', one('SELECT status FROM purchase_orders WHERE id = ?', [$newPo]) === 'DRAFT'

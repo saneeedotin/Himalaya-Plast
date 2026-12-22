@@ -1,6 +1,11 @@
+<?php
+$manualPath = can('SalesOrders','update') ? '/orders/new?po=1' : '/orders/new';
+if ($orderId) $manualPath = '/orders/' . $orderId;
+if ($quoteId) $manualPath = "/quotations/$quoteId?v=$revision";
+?>
 <div class="page-head">
   <h1>Upload customer PO</h1>
-  <a class="btn" href="<?= e(url($quoteId ? "/quotations/$quoteId?v=$revision" : '/orders/' . ($orderId ?: 'new'))) ?>">Enter manually</a>
+  <a class="btn" href="<?= e(url($manualPath)) ?>">Enter manually</a>
 </div>
 <section class="card">
   <h2><?= $quoteId ? 'Compare a PO with your quotation' : ($orderId ? 'Compare a PO with your order' : 'Start an order from a document') ?></h2>

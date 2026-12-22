@@ -56,9 +56,20 @@ DELIMITER $$
 DROP PROCEDURE IF EXISTS sp_order_journey $$
 CREATE PROCEDURE sp_order_journey(IN p_actor CHAR(36), IN p_id CHAR(36))
 BEGIN
+  CALL sp_order_journey_page(p_actor,p_id,NULL);
+END $$
+
+DROP PROCEDURE IF EXISTS sp_order_journey_page $$
+CREATE PROCEDURE sp_order_journey_page(IN p_actor CHAR(36), IN p_id CHAR(36), IN p_offset INT)
+BEGIN
+  DECLARE v_limit BIGINT DEFAULT IF(p_offset IS NULL,4294967295,101);
+  SET p_offset=GREATEST(0,COALESCE(p_offset,0));
   CALL sp_require_permission(p_actor,'SalesOrders','read');
   SELECT u.name AS owner_name, COALESCE(u.id=p_actor,0) AS is_owner,
          p.po_number,p.po_date,p.revision,p.priority,p.plan_note,
+         EXISTS(SELECT 1 FROM order_events WHERE order_id=o.id AND action='CREATED') AS has_creation,
+         (SELECT IF(action='RETURN',detail,NULL) FROM order_events WHERE order_id=o.id
+           ORDER BY created_at DESC,id DESC LIMIT 1) AS return_reason,
          NOT EXISTS(SELECT 1 FROM work_orders wo LEFT JOIN v_dispatch_batch_balance b ON b.batch_number=wo.fg_batch_number
            WHERE wo.sales_order_id=o.id AND wo.status<>'CANCELLED' AND NOT (b.qc_status <=> 'PASS')) AS batches_released,
          IF(fn_can(p_actor,'SalesOrders','update'),p.file_id,NULL) AS file_id
@@ -90,7 +101,7 @@ BEGIN
     SELECT 0,'Payment record',CONCAT(p.payment_number,' · ',p.status),p.created_at,NULL
       FROM payment_entries p JOIN sales_invoices i ON p.sales_invoice_id=i.id
       WHERE i.sales_order_id=p_id AND fn_can(p_actor,'Accounts','read')
-  ) history ORDER BY created_at DESC, id DESC;
+  ) history ORDER BY created_at DESC, id DESC, action, detail LIMIT v_limit OFFSET p_offset;
 END $$
 
 DROP PROCEDURE IF EXISTS sp_order_queue $$
@@ -133,6 +144,9 @@ BEGIN
     IF p_action='SUBMIT' AND v_status IN ('DRAFT','PROFORMA_SENT') THEN
       IF p_ref IS NULL OR p_date IS NULL OR v_customer IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Select a customer and supply the customer PO number and date.';
+      END IF;
+      IF p_date>CURDATE() THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Customer PO date cannot be in the future.';
       END IF;
       IF EXISTS(SELECT 1 FROM customer_pos WHERE customer_id=v_customer AND po_number=p_ref AND order_id<>p_id) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='This customer PO is already linked to another order.';

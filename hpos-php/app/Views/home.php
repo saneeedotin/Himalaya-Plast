@@ -109,7 +109,7 @@ $shortcuts = array_values(array_filter([
 <?php if ($kpi): ?>
 <div class="stats">
   <?= $stat('Metres made today', fmt_num($kpi['meters_today'], 0) . ' m', (int) $kpi['machines_running'] . ' machines running', '/shop-floor', true) ?>
-  <?= $stat('Sales this month', '₹' . fmt_num($kpi['sales_this_month'], 0), (int) $kpi['open_orders'] . ' open orders', '/orders') ?>
+  <?= $stat('Sales this month', '₹' . fmt_num($kpi['sales_this_month']), (int) $kpi['open_orders'] . ' open orders', can('Accounts') ? '/books' : null) ?>
   <?= $stat('In production', (string) (int) $kpi['orders_in_production'], 'orders on the floor now', '/orders?status=IN_PRODUCTION') ?>
   <?= $stat('Needs attention', (string) ((int) $kpi['overdue_orders'] + (int) $kpi['low_stock_items'] + (int) $kpi['qc_pending']), 'overdue, low stock and QC waiting', null) ?>
 </div>
@@ -119,14 +119,14 @@ $shortcuts = array_values(array_filter([
   <?= $tile('Open orders', (int) $kpi['open_orders'], '/orders') ?>
   <?= $tile('In production', (int) $kpi['orders_in_production'], '/orders?status=IN_PRODUCTION') ?>
   <?= $tile('Overdue orders', (int) $kpi['overdue_orders'], '/orders', (int) $kpi['overdue_orders'] > 0 ? 'bad' : '') ?>
-  <?= $tile('Sales this month', fmt_num($kpi['sales_this_month'], 0), '/orders') ?>
+  <?= $tile('Sales this month', fmt_num($kpi['sales_this_month']), can('Accounts') ? '/books' : null) ?>
   <?= $tile('Metres made today', fmt_num($kpi['meters_today'], 0), '/shop-floor') ?>
   <?= $tile('Machines running', (int) $kpi['machines_running'], '/shop-floor') ?>
   <?= $tile('Machines down', (int) $kpi['machines_down'], '/downtime', (int) $kpi['machines_down'] > 0 ? 'bad' : '') ?>
   <?= $tile('Low-stock items', (int) $kpi['low_stock_items'], '/stock?low=1', (int) $kpi['low_stock_items'] > 0 ? 'warn' : '') ?>
   <?= $tile('Inspections pending', (int) $kpi['qc_pending'], '/quality?status=PENDING', (int) $kpi['qc_pending'] > 0 ? 'warn' : '') ?>
-  <?= $tile('Customer balances due', fmt_num($kpi['receivables'], 0), can('Accounts', 'read') ? '/receivables' : null) ?>
-  <?= $tile('Supplier balances due', fmt_num($kpi['payables'], 0), can('Accounts', 'read') ? '/payables' : null) ?>
+  <?= $tile('Customer balances due', fmt_num($kpi['receivables']), can('Accounts', 'read') ? '/books' : null) ?>
+  <?= $tile('Supplier balances due', fmt_num($kpi['payables']), can('Accounts', 'read') ? '/books' : null) ?>
   <?= $tile('Unread alerts', (int) $kpi['unread_notifications'], '/notifications', (int) $kpi['unread_notifications'] > 0 ? 'warn' : '') ?>
 </div>
 <?php endif; ?>

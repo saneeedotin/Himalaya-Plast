@@ -57,15 +57,15 @@ try {
   Ok 'plan: a missing date is refused' ($r.StatusCode -eq 422 -and $r.Content -match 'both a start and an end')
   $r = Post $s "/job-cards/$j1/plan" "/job-cards/$j1/plan" @(@('workstation_id', $wsA), @('planned_start', (In-Days 1)), @('planned_end', (In-Days 3)))
   Ok 'plan: saved' ($r.StatusCode -eq 303 -and $r.Location -match '/planning\?from=')
-  $r = Get-Page $s '/planning'
+  $r = Get-Page $s $r.Location
   Ok 'board: the job is a bar on its machine and left the unplanned list' ((Flash-Of $r.Content) -match 'Planned' -and $r.Content -match 'class="plan-bar plan-queued' -and $r.Content -match 'colspan="3"' -and ([regex]::Matches($r.Content, "/job-cards/$j1/plan")).Count -eq 1)
   $r = Post $s "/job-cards/$j2/plan" "/job-cards/$j2/plan" @(@('workstation_id', $wsA), @('planned_start', (In-Days 2)), @('planned_end', (In-Days 4)))
-  $b = Get-Page $s '/planning'
+  $b = Get-Page $s $r.Location
   Ok 'plan: an overlap on the same machine is saved with a warning that names the other job' ($r.StatusCode -eq 303 -and (Flash-Of $b.Content) -match 'overlaps')
   $chunkA = Machine-Chunk $b.Content "PA$tag"
   Ok 'board: overlapping jobs sit on two rows of the same machine' (([regex]::Matches($chunkA, 'class="plan-bar plan-queued')).Count -eq 2 -and $chunkA -match 'rowspan="2"')
-  Post $s "/job-cards/$j2/plan" "/job-cards/$j2/plan" @(@('workstation_id', $wsB), @('planned_start', (In-Days 2)), @('planned_end', (In-Days 4))) | Out-Null
-  $b = Get-Page $s '/planning'
+  $r = Post $s "/job-cards/$j2/plan" "/job-cards/$j2/plan" @(@('workstation_id', $wsB), @('planned_start', (In-Days 2)), @('planned_end', (In-Days 4)))
+  $b = Get-Page $s $r.Location
   Ok 'plan: a queued job moves to another machine and the overlap is gone' ((Flash-Of $b.Content) -match 'Planned\.' -and (Machine-Chunk $b.Content "PA$tag") -notmatch 'rowspan="2"' -and ([regex]::Matches((Machine-Chunk $b.Content "PB$tag"), 'class="plan-bar plan-queued')).Count -eq 1)
   Ok 'plan form: remembers the saved dates' ((Get-Page $s "/job-cards/$j1/plan").Content -match ('value="' + (In-Days 1) + '"') -and (Get-Page $s "/job-cards/$j1/plan").Content -match 'Remove the plan')
   Post $s "/job-cards/$j2/plan" "/job-cards/$j2/plan/clear" @() | Out-Null

@@ -25,6 +25,7 @@ if ($batch['packed_stock']>0 || (float)$batch['physical_stock']!==(float)$batch[
   </div>
   <dl class="run-metrics">
     <div><dt>Batch</dt><dd><?= e($batchNo) ?></dd></div>
+    <?php if ($batch['colour']): ?><div><dt>Expected colour</dt><dd><?= e($batch['colour']) ?></dd></div><?php endif; ?>
     <div><dt>Produced</dt><dd><?= e(trim_zeros(fmt_num($batch['quantity'],3))) ?> m</dd></div>
     <div><dt>Production cartons</dt><dd><?= (int)$batch['cartons'] ?></dd></div>
     <div><dt>Run</dt><dd><?= e(implode(', ',array_column($jobs,'workstation_code'))) ?></dd></div>

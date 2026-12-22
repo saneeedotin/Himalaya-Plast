@@ -134,6 +134,9 @@ while (($raw = fgetcsv($fh, 0, $delimiter, '"', '\\')) !== false) {
             if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
                 throw new AppError("email '$email' does not look right");
             }
+            if (!$commit && ($row['phone'] ?? '') !== '') {
+                Db::call('sp_check_party_phone', [$row['phone']]);
+            }
             if ($type === 'customers') {
                 $args = [$uid, $id, $row['name'], $gstin ?: null, $email ?: null, ($row['phone'] ?? '') ?: null];
                 if ($commit) { Db::callOut('sp_customer_save', $args); }

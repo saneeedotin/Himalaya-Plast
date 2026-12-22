@@ -510,11 +510,7 @@ BEGIN
 END $$
 
 -- The Books home: balances of cash and bank accounts, what customers owe and we owe, this month, recent vouchers
-DROP PROCEDURE IF EXISTS sp_books_dashboard $$
-CREATE PROCEDURE sp_books_dashboard(IN p_actor CHAR(36))
-BEGIN
-  DECLARE v_month DATE DEFAULT DATE_FORMAT(CURDATE(), '%Y-%m-01');
-  CALL sp_require_permission(p_actor, 'Accounts', 'read');
+CREATE OR REPLACE VIEW v_books_totals AS
   SELECT
     (SELECT COALESCE(SUM(e.debit - e.credit), 0) FROM gl_entries e JOIN gl_accounts a ON a.id = e.account_id WHERE a.subtype = 'DEBTORS')   AS receivables,
     (SELECT COALESCE(SUM(e.credit - e.debit), 0) FROM gl_entries e JOIN gl_accounts a ON a.id = e.account_id WHERE a.subtype = 'CREDITORS') AS payables,
@@ -523,11 +519,17 @@ BEGIN
     (SELECT COALESCE(SUM(e.debit - e.credit), 0) FROM gl_entries e JOIN gl_accounts a ON a.id = e.account_id WHERE a.subtype = 'CHEQUE')    AS cheque,
     (SELECT COALESCE(SUM(e.debit - e.credit), 0) FROM gl_entries e JOIN gl_accounts a ON a.id = e.account_id WHERE a.subtype = 'WALLET')    AS wallet,
     (SELECT COALESCE(SUM(e.credit - e.debit), 0) FROM gl_entries e JOIN gl_vouchers v ON v.id = e.voucher_id JOIN gl_accounts a ON a.id = e.account_id
-       WHERE a.subtype IN ('SALES', 'SALES_RETURN') AND v.voucher_date >= v_month)                                                         AS sales_month,
+       WHERE a.subtype IN ('SALES', 'SALES_RETURN') AND v.voucher_date >= DATE_FORMAT(CURDATE(), '%Y-%m-01') AND v.voucher_date < LAST_DAY(CURDATE()) + INTERVAL 1 DAY)                                                         AS sales_month,
     (SELECT COALESCE(SUM(e.debit - e.credit), 0) FROM gl_entries e JOIN gl_vouchers v ON v.id = e.voucher_id JOIN gl_accounts a ON a.id = e.account_id
-       WHERE a.subtype IN ('PURCHASES', 'PURCHASE_RETURN') AND v.voucher_date >= v_month)                                                  AS purchases_month,
+       WHERE a.subtype IN ('PURCHASES', 'PURCHASE_RETURN') AND v.voucher_date >= DATE_FORMAT(CURDATE(), '%Y-%m-01') AND v.voucher_date < LAST_DAY(CURDATE()) + INTERVAL 1 DAY)                                                  AS purchases_month,
     (SELECT COALESCE(SUM(e.debit - e.credit), 0) FROM gl_entries e JOIN gl_vouchers v ON v.id = e.voucher_id JOIN gl_accounts a ON a.id = e.account_id
-       WHERE a.acct_type = 'EXPENSE' AND a.subtype IN ('DIRECT_EXP', 'INDIRECT_EXP') AND v.voucher_date >= v_month)                        AS expenses_month;
+       WHERE a.acct_type = 'EXPENSE' AND a.subtype IN ('DIRECT_EXP', 'INDIRECT_EXP') AND v.voucher_date >= DATE_FORMAT(CURDATE(), '%Y-%m-01') AND v.voucher_date < LAST_DAY(CURDATE()) + INTERVAL 1 DAY)                        AS expenses_month $$
+
+DROP PROCEDURE IF EXISTS sp_books_dashboard $$
+CREATE PROCEDURE sp_books_dashboard(IN p_actor CHAR(36))
+BEGIN
+  CALL sp_require_permission(p_actor, 'Accounts', 'read');
+  SELECT * FROM v_books_totals;
   SELECT a.id, a.code, a.name, a.subtype, COALESCE(SUM(e.debit - e.credit), 0) AS balance
     FROM gl_accounts a LEFT JOIN gl_entries e ON e.account_id = a.id
    WHERE a.is_active = 1 AND a.subtype IN ('CASH', 'BANK', 'CHEQUE', 'WALLET')

@@ -17,19 +17,19 @@ CREATE PROCEDURE sp_dashboard(IN p_actor CHAR(36))
 BEGIN
   CALL sp_require_permission(p_actor, 'Dashboard', 'read');
   -- the unread count is this person's own (read status is per person), so it replaces the view's global one
-  SELECT k.open_orders, k.orders_in_production, k.overdue_orders, k.sales_this_month, k.low_stock_items,
-         k.machines_running, k.machines_down, k.meters_today, k.qc_pending, k.receivables, k.payables,
+  SELECT k.open_orders, k.orders_in_production, k.overdue_orders, b.sales_month AS sales_this_month, k.low_stock_items,
+         k.machines_running, k.machines_down, k.meters_today, k.qc_pending, b.receivables, b.payables,
          (SELECT COUNT(*) FROM notifications n
             LEFT JOIN notification_reads r ON r.notification_id = n.id AND r.user_id = p_actor
            WHERE n.status <> 'RESOLVED' AND r.user_id IS NULL AND fn_notif_visible(p_actor, n.audience) = 1) AS unread_notifications
-    FROM v_kpi_dashboard k;
+    FROM v_kpi_dashboard k CROSS JOIN v_books_totals b;
 END $$
 
 DROP PROCEDURE IF EXISTS sp_inventory_status $$
 CREATE PROCEDURE sp_inventory_status(IN p_actor CHAR(36))
 BEGIN
   CALL sp_require_permission(p_actor, 'Stock', 'read');
-  SELECT * FROM v_inventory_status ORDER BY tier, name;
+  SELECT * FROM v_order_inventory ORDER BY tier, name;
 END $$
 
 DROP PROCEDURE IF EXISTS sp_stock_ledger $$
@@ -102,8 +102,8 @@ DROP PROCEDURE IF EXISTS sp_item_list $$
 CREATE PROCEDURE sp_item_list(IN p_actor CHAR(36), IN p_category VARCHAR(30))
 BEGIN
   CALL sp_require_permission(p_actor, 'Items', 'read');
-  SELECT i.*, v.physical_stock, v.reserved_stock, v.available_stock, v.reorder_alert
-    FROM items i JOIN v_inventory_status v ON v.item_id = i.id
+  SELECT i.*, v.physical_stock, v.reserved_stock, v.po_demand, v.available_stock, v.reorder_alert
+    FROM items i JOIN v_order_inventory v ON v.item_id = i.id
    WHERE p_category IS NULL OR i.category = p_category
    ORDER BY i.category, i.name;
 END $$
@@ -112,12 +112,14 @@ DROP PROCEDURE IF EXISTS sp_item_get $$
 CREATE PROCEDURE sp_item_get(IN p_actor CHAR(36), IN p_id CHAR(36))
 BEGIN
   CALL sp_require_permission(p_actor, 'Items', 'read');
-  SELECT i.*, v.physical_stock, v.reserved_stock, v.available_stock, v.reorder_alert
-    FROM items i JOIN v_inventory_status v ON v.item_id = i.id WHERE i.id = p_id;
+  SELECT i.*, v.physical_stock, v.reserved_stock, v.po_demand, v.available_stock, v.reorder_alert
+    FROM items i JOIN v_order_inventory v ON v.item_id = i.id WHERE i.id = p_id;
   SELECT b.*, bi.rm_item_id, r.code AS rm_code, r.name AS rm_name, bi.qty_per_unit
     FROM boms b LEFT JOIN bom_items bi ON bi.bom_id = b.id LEFT JOIN items r ON r.id = bi.rm_item_id
    WHERE b.fg_item_id = p_id ORDER BY b.created_at;
   SELECT * FROM v_stock_ledger_recent WHERE item_id = p_id ORDER BY created_at DESC LIMIT 50;
+  SELECT m.item_id,m.per_carton,i.code,i.name,i.uom FROM carton_materials m
+    JOIN items i ON i.id=m.item_id WHERE m.product_id=p_id ORDER BY i.code;
 END $$
 
 DROP PROCEDURE IF EXISTS sp_bom_list $$
@@ -179,6 +181,14 @@ END $$
 DROP PROCEDURE IF EXISTS sp_order_detail $$
 CREATE PROCEDURE sp_order_detail(IN p_actor CHAR(36), IN p_id CHAR(36))
 BEGIN
+  CALL sp_order_detail_page(p_actor,p_id,NULL);
+END $$
+
+DROP PROCEDURE IF EXISTS sp_order_detail_page $$
+CREATE PROCEDURE sp_order_detail_page(IN p_actor CHAR(36), IN p_id CHAR(36), IN p_offset INT)
+BEGIN
+  DECLARE v_limit BIGINT DEFAULT IF(p_offset IS NULL,4294967295,101);
+  SET p_offset=GREATEST(0,COALESCE(p_offset,0));
   CALL sp_require_permission(p_actor, 'SalesOrders', 'read');
 
   SELECT s.*, so.notes, so.proforma_ref, so.proforma_sent_at,
@@ -218,7 +228,7 @@ BEGIN
     JOIN batches bt ON bt.id = cl.batch_id
     JOIN items it ON it.id = bt.item_id
     LEFT JOIN users su ON su.id = cl.scanned_by_id
-   WHERE dn.sales_order_id = p_id ORDER BY cl.created_at;
+   WHERE dn.sales_order_id = p_id ORDER BY cl.created_at,cl.carton_code LIMIT v_limit OFFSET p_offset;
 
   SELECT qi.* FROM quality_inspections qi
    WHERE fn_can(p_actor,'QC','read') AND (
@@ -365,15 +375,26 @@ END $$
 DROP PROCEDURE IF EXISTS sp_delivery_note_get $$
 CREATE PROCEDURE sp_delivery_note_get(IN p_actor CHAR(36), IN p_id CHAR(36))
 BEGIN
+  CALL sp_delivery_note_page(p_actor,p_id,NULL,NULL);
+END $$
+
+-- Printing and whole-note loading need every label. The interactive register is paged.
+DROP PROCEDURE IF EXISTS sp_delivery_note_page $$
+CREATE PROCEDURE sp_delivery_note_page(IN p_actor CHAR(36), IN p_id CHAR(36), IN p_offset INT, IN p_label CHAR(36))
+BEGIN
+  DECLARE v_limit BIGINT DEFAULT IF(p_offset IS NULL,4294967295,101);
+  SET p_offset=GREATEST(0,COALESCE(p_offset,0));
   CALL sp_require_permission(p_actor, 'Dispatch', 'read');
-  SELECT dn.*, so.order_number,p.weight_kg,p.storage_note,p.leftover_m,p.split_reason,
+  SELECT dn.*, so.order_number,t.total_cartons,t.scanned_cartons,t.total_qty,p.weight_kg,p.storage_note,p.leftover_m,p.split_reason,
     EXISTS(SELECT 1 FROM work_orders w WHERE w.sales_order_id=so.id) AS manufactured
     FROM delivery_notes dn JOIN sales_orders so ON so.id=dn.sales_order_id
+    JOIN v_carton_scan_progress t ON t.delivery_note_id=dn.id
     LEFT JOIN packing_slips p ON p.note_id=dn.id WHERE dn.id=p_id;
   SELECT cl.*, bt.batch_number, it.name AS item_name, it.uom,x.serial,x.checked_kg,pc.printed_ref
     FROM carton_labels cl JOIN batches bt ON bt.id = cl.batch_id JOIN items it ON it.id = bt.item_id
     LEFT JOIN packing_checks x ON x.label_id=cl.id LEFT JOIN production_cartons pc ON pc.serial=x.serial
-   WHERE cl.delivery_note_id = p_id ORDER BY cl.carton_code;
+   WHERE cl.delivery_note_id = p_id AND (p_label IS NULL OR cl.id=p_label)
+   ORDER BY cl.carton_code LIMIT v_limit OFFSET p_offset;
 END $$
 
 -- ----------------------------- accounts --------------------------------------
@@ -477,9 +498,11 @@ BEGIN
 END $$
 
 -- Global search box: customers, orders, items, suppliers, POs, batches
-DROP PROCEDURE IF EXISTS sp_search $$
-CREATE PROCEDURE sp_search(IN p_actor CHAR(36), IN p_q VARCHAR(100))
+-- Keep header and full search permission checks and destinations identical.
+DROP PROCEDURE IF EXISTS sp_search_records $$
+CREATE PROCEDURE sp_search_records(IN p_actor CHAR(36), IN p_q VARCHAR(100), IN p_suggest BOOLEAN)
 BEGIN
+  DECLARE v_limit INT DEFAULT IF(p_suggest,4,60);
   DECLARE v_like VARCHAR(110) DEFAULT CONCAT('%', REPLACE(REPLACE(IFNULL(p_q,''), '%', ''), '_', ''), '%');
   IF p_actor IS NULL OR NOT EXISTS (SELECT 1 FROM users WHERE id = p_actor AND is_active = 1) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Forbidden: please sign in';
@@ -489,79 +512,79 @@ BEGIN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Type at least 2 characters to search';
   END IF;
 
-  SELECT * FROM (
-    SELECT 'ORDER' AS kind, o.id, o.order_number AS title, CONCAT_WS(' · ',o.customer_name,p.po_number) AS subtitle, CONCAT('/orders/', o.id) AS url
-      FROM sales_orders o LEFT JOIN customer_pos p ON o.id=p.order_id
-     WHERE fn_can(p_actor,'SalesOrders','read') = 1 AND (o.order_number LIKE v_like OR o.customer_name LIKE v_like OR p.po_number LIKE v_like)
-    UNION ALL
-    SELECT 'CUSTOMER', id, name, IFNULL(NULLIF(gstin,''), IFNULL(email, IFNULL(phone,''))), CONCAT('/customers/', id)
-      FROM customers WHERE fn_can(p_actor,'Customers','read') = 1 AND (name LIKE v_like OR gstin LIKE v_like OR email LIKE v_like OR phone LIKE v_like)
-    UNION ALL
-    SELECT 'ITEM', id, code, name, CONCAT('/items/', id)
-      FROM items WHERE fn_can(p_actor,'Items','read') = 1 AND (code LIKE v_like OR name LIKE v_like)
-    UNION ALL
-    SELECT 'SUPPLIER', id, name, IFNULL(NULLIF(gstin,''), IFNULL(email, IFNULL(phone,''))), CONCAT('/suppliers/', id)
-      FROM suppliers WHERE fn_can(p_actor,'Suppliers','read') = 1 AND (name LIKE v_like OR gstin LIKE v_like OR email LIKE v_like OR phone LIKE v_like)
-    UNION ALL
-    SELECT 'USER', id, name, email, CONCAT('/users/', id, '/edit')
-      FROM users WHERE fn_can(p_actor,'users','read') = 1 AND (name LIKE v_like OR email LIKE v_like OR employee_code LIKE v_like)
-    UNION ALL
-    SELECT 'PO', id, po_number, status, CONCAT('/purchase-orders/', id)
-      FROM purchase_orders WHERE fn_can(p_actor,'PurchaseOrders','read') = 1 AND po_number LIKE v_like
-    UNION ALL
-    SELECT 'INVOICE', si.id, si.invoice_number, c.name, CONCAT('/invoices/', si.id)
-      FROM sales_invoices si JOIN customers c ON c.id = si.customer_id
-     WHERE fn_can(p_actor,'Accounts','read') = 1 AND (si.invoice_number LIKE v_like OR c.name LIKE v_like)
-    UNION ALL
-    SELECT 'WORK ORDER', id, work_order_number, status, CONCAT('/work-orders/', id)
-      FROM work_orders WHERE fn_can(p_actor,'WorkOrders','read') = 1 AND work_order_number LIKE v_like
-    UNION ALL
-    SELECT 'BATCH', id, batch_number, source, CONCAT('/stock/batches?q=', batch_number)
-      FROM batches WHERE fn_can(p_actor,'Stock','read') = 1 AND batch_number LIKE v_like
-  ) r LIMIT 60;
-END $$
-
--- The header's search-as-you-type: the same matching as sp_search, but at most 4 rows per kind
--- (so a common word cannot fill the list with orders and hide customers, items and staff).
-DROP PROCEDURE IF EXISTS sp_search_suggest $$
-CREATE PROCEDURE sp_search_suggest(IN p_actor CHAR(36), IN p_q VARCHAR(100))
-BEGIN
-  DECLARE v_like VARCHAR(110) DEFAULT CONCAT('%', REPLACE(REPLACE(IFNULL(p_q,''), '%', ''), '_', ''), '%');
-  IF p_actor IS NULL OR NOT EXISTS (SELECT 1 FROM users WHERE id = p_actor AND is_active = 1) THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Forbidden: please sign in';
-  END IF;
-  IF CHAR_LENGTH(REPLACE(REPLACE(IFNULL(p_q,''), '%', ''), '_', '')) < 2 THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Type at least 2 characters to search';
-  END IF;
-
-  (SELECT 'ORDER' AS kind, id, order_number AS title, customer_name AS subtitle, CONCAT('/orders/', id) AS url
-     FROM sales_orders WHERE fn_can(p_actor,'SalesOrders','read') = 1 AND (order_number LIKE v_like OR customer_name LIKE v_like)
-    ORDER BY created_at DESC LIMIT 4)
+  (SELECT 'CUSTOMER' AS kind, id, name AS title, IFNULL(NULLIF(gstin,''), IFNULL(email, IFNULL(phone,''))) AS subtitle, CONCAT('/customers/', id) AS url
+     FROM customers WHERE fn_can(p_actor,'Customers','read') = 1 AND (name LIKE v_like OR gstin LIKE v_like OR email LIKE v_like OR phone LIKE v_like)
+    ORDER BY name LIMIT v_limit)
+  UNION ALL
+  (SELECT 'SUPPLIER', id, name, IFNULL(NULLIF(gstin,''), IFNULL(email, IFNULL(phone,''))), CONCAT('/suppliers/', id)
+     FROM suppliers WHERE fn_can(p_actor,'Suppliers','read') = 1 AND (name LIKE v_like OR gstin LIKE v_like OR email LIKE v_like OR phone LIKE v_like)
+    ORDER BY name LIMIT v_limit)
+  UNION ALL
+  (SELECT 'ITEM', id, code, name, CONCAT('/items/', id)
+     FROM items WHERE fn_can(p_actor,'Items','read') = 1 AND (code LIKE v_like OR name LIKE v_like)
+    ORDER BY code LIMIT v_limit)
+  UNION ALL
+  (SELECT 'BATCH', id, batch_number, source, CONCAT('/stock/batches?q=', batch_number)
+     FROM batches WHERE fn_can(p_actor,'Stock','read') = 1 AND batch_number LIKE v_like
+    ORDER BY batch_number LIMIT v_limit)
+  UNION ALL
+  (SELECT 'USER', id, name, email, CONCAT('/users/', id, '/edit')
+     FROM users WHERE fn_can(p_actor,'users','read') = 1 AND (name LIKE v_like OR email LIKE v_like OR employee_code LIKE v_like)
+    ORDER BY name LIMIT v_limit)
+  UNION ALL
+  (SELECT 'ORDER' AS kind, id, order_number AS title, CONCAT_WS(' · ',customer_name,(SELECT po_number FROM customer_pos WHERE order_id=o.id)) AS subtitle, CONCAT('/orders/', id) AS url
+     FROM sales_orders o WHERE fn_can(p_actor,'SalesOrders','read') = 1 AND (order_number LIKE v_like OR customer_name LIKE v_like
+       OR EXISTS(SELECT 1 FROM customer_pos p WHERE p.order_id=o.id AND p.po_number LIKE v_like))
+    ORDER BY created_at DESC LIMIT v_limit)
   UNION ALL
   (SELECT 'INVOICE', si.id, si.invoice_number, c.name, CONCAT('/invoices/', si.id)
      FROM sales_invoices si JOIN customers c ON c.id = si.customer_id
     WHERE fn_can(p_actor,'Accounts','read') = 1 AND (si.invoice_number LIKE v_like OR c.name LIKE v_like)
-    ORDER BY si.created_at DESC LIMIT 4)
+    ORDER BY si.created_at DESC LIMIT v_limit)
   UNION ALL
-  (SELECT 'CUSTOMER', id, name, IFNULL(NULLIF(gstin,''), IFNULL(email, IFNULL(phone,''))), CONCAT('/customers/', id)
-     FROM customers WHERE fn_can(p_actor,'Customers','read') = 1 AND (name LIKE v_like OR gstin LIKE v_like OR email LIKE v_like OR phone LIKE v_like)
-    ORDER BY name LIMIT 4)
+  (SELECT 'PO', id, po_number, status, CONCAT('/purchase-orders/',id)
+     FROM purchase_orders WHERE fn_can(p_actor,'PurchaseOrders','read') AND po_number LIKE v_like
+    ORDER BY created_at DESC LIMIT v_limit)
   UNION ALL
-  (SELECT 'SUPPLIER', id, name, IFNULL(NULLIF(gstin,''), IFNULL(email, IFNULL(phone,''))), CONCAT('/suppliers/', id)
-     FROM suppliers WHERE fn_can(p_actor,'Suppliers','read') = 1 AND (name LIKE v_like OR gstin LIKE v_like OR email LIKE v_like OR phone LIKE v_like)
-    ORDER BY name LIMIT 4)
+  (SELECT 'WORK ORDER', id, work_order_number, status, CONCAT('/work-orders/',id)
+     FROM work_orders WHERE fn_can(p_actor,'WorkOrders','read') AND work_order_number LIKE v_like
+    ORDER BY work_order_number DESC LIMIT v_limit)
   UNION ALL
-  (SELECT 'ITEM', id, code, name, CONCAT('/items/', id)
-     FROM items WHERE fn_can(p_actor,'Items','read') = 1 AND (code LIKE v_like OR name LIKE v_like)
-    ORDER BY code LIMIT 4)
+  (SELECT 'CARTON', serial, serial, printed_ref, CONCAT('/production/cartons?q=',serial)
+     FROM production_cartons WHERE fn_can(p_actor,'Production','read') AND (serial LIKE v_like OR printed_ref LIKE v_like)
+    ORDER BY serial DESC LIMIT v_limit)
   UNION ALL
-  (SELECT 'BATCH', id, batch_number, source, CONCAT('/stock/batches?q=', batch_number)
-     FROM batches WHERE fn_can(p_actor,'Stock','read') = 1 AND batch_number LIKE v_like
-    ORDER BY batch_number LIMIT 4)
+  (SELECT 'QC', id, report_number, batch_number, CONCAT('/quality/',id)
+     FROM quality_inspections WHERE fn_can(p_actor,'QC','read') AND (report_number LIKE v_like OR batch_number LIKE v_like)
+    ORDER BY inspected_at DESC LIMIT v_limit)
   UNION ALL
-  (SELECT 'USER', id, name, email, CONCAT('/users/', id, '/edit')
-     FROM users WHERE fn_can(p_actor,'users','read') = 1 AND (name LIKE v_like OR email LIKE v_like OR employee_code LIKE v_like)
-    ORDER BY name LIMIT 4);
+  (SELECT 'SHEET', id, sheet_number, batch_number, CONCAT('/quality/sheets/',id)
+     FROM qc_sheets WHERE fn_can(p_actor,'QC','read') AND (sheet_number LIKE v_like OR batch_number LIKE v_like)
+    ORDER BY sheet_number DESC LIMIT v_limit)
+  UNION ALL
+  (SELECT 'DISPATCH', id, dn_number, customer_name, CONCAT('/dispatch/',id)
+     FROM delivery_notes WHERE fn_can(p_actor,'Dispatch','read') AND (dn_number LIKE v_like OR lr_number LIKE v_like)
+    ORDER BY created_at DESC LIMIT v_limit)
+  UNION ALL
+  (SELECT 'LABEL', id, carton_code, IF(scanned,'Loaded','Packed'), CONCAT('/dispatch/',delivery_note_id,'?label=',id)
+     FROM carton_labels WHERE fn_can(p_actor,'Dispatch','read') AND carton_code LIKE v_like
+    ORDER BY carton_code DESC LIMIT v_limit)
+  UNION ALL
+  (SELECT 'PAYMENT', id, payment_number, reference_number, CONCAT('/payments#payment-',id)
+     FROM payment_entries WHERE fn_can(p_actor,'Accounts','read') AND (payment_number LIKE v_like OR reference_number LIKE v_like)
+    ORDER BY created_at DESC LIMIT v_limit);
+END $$
+
+DROP PROCEDURE IF EXISTS sp_search $$
+CREATE PROCEDURE sp_search(IN p_actor CHAR(36), IN p_q VARCHAR(100))
+BEGIN
+  CALL sp_search_records(p_actor,p_q,0);
+END $$
+
+DROP PROCEDURE IF EXISTS sp_search_suggest $$
+CREATE PROCEDURE sp_search_suggest(IN p_actor CHAR(36), IN p_q VARCHAR(100))
+BEGIN
+  CALL sp_search_records(p_actor,p_q,1);
 END $$
 
 DELIMITER ;

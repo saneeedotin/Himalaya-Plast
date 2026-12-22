@@ -98,6 +98,22 @@ JOIN v_default_bom b ON b.fg_item_id = soi.item_id
 JOIN bom_items bi    ON bi.bom_id = b.id
 GROUP BY soi.sales_order_id, bi.rm_item_id;
 
+-- Available for new business. Approval adds recipe demand, release replaces it
+-- with a reservation, and production draws down both held and physical stock.
+-- Keep the physical inventory view independent for release and consumption checks.
+CREATE OR REPLACE VIEW v_order_inventory AS
+SELECT s.item_id,s.code,s.name,s.tier,s.uom,s.min_stock_level,s.physical_stock,s.reserved_stock,
+       COALESCE(d.po_demand,0) AS po_demand,
+       GREATEST(0,s.available_stock-COALESCE(d.po_demand,0)) AS available_stock,
+       s.reorder_alert,s.last_movement
+FROM v_inventory_status s
+LEFT JOIN (
+  SELECT m.rm_item_id,SUM(ROUND(m.required_qty,3)) AS po_demand
+  FROM v_order_material_requirement m JOIN sales_orders o ON o.id=m.sales_order_id
+  WHERE o.status IN ('PO_APPROVED','PLANNED')
+  GROUP BY m.rm_item_id
+) d ON d.rm_item_id=s.item_id;
+
 -- One row per order x raw material, with the hard-gate verdict.
 -- reserved_by_others excludes the order's own reservations, so re-confirming
 -- an order does not block itself.

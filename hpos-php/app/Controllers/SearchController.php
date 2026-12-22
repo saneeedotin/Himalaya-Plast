@@ -11,6 +11,8 @@ final class SearchController extends Controller
 {
     private const LABELS = [
         'PAGE' => 'Pages', 'CUSTOMER' => 'Customers', 'SUPPLIER' => 'Suppliers',
+        'CARTON' => 'Production cartons', 'LABEL' => 'Dispatch cartons', 'DISPATCH' => 'Delivery notes',
+        'QC' => 'QC inspections', 'SHEET' => 'QC sheets', 'PAYMENT' => 'Payments',
         'ORDER' => 'Sales orders', 'INVOICE' => 'Invoices',
         'ITEM' => 'Items', 'BATCH' => 'Batches', 'USER' => 'Staff', 'PO' => 'Purchase orders', 'WORK ORDER' => 'Work orders',
     ];
@@ -59,15 +61,6 @@ final class SearchController extends Controller
         $q = mb_substr($q, 0, 100);
         $args = [$this->uid(), $q];
         $rows = Db::rows($suggest ? 'sp_search_suggest' : 'sp_search', $args);
-        // The full query stops at 60 rows. Orders alone can exhaust that limit.
-        if (!$suggest && count($rows) === 60) {
-            $seen = array_column($rows, 'url');
-            foreach (Db::rows('sp_search_suggest', $args) as $row) {
-                if (in_array($row['kind'], ['CUSTOMER', 'SUPPLIER'], true) && !in_array($row['url'], $seen, true)) {
-                    $rows[] = $row;
-                }
-            }
-        }
         $pages = $this->pages($q);
         $groups = array_fill_keys(array_keys(self::LABELS), []);
         $groups['PAGE'] = $suggest ? array_slice($pages, 0, 4) : $pages;

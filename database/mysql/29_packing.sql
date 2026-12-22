@@ -31,11 +31,11 @@ LEFT JOIN users u ON u.id=x.checked_by WHERE p.void_at IS NULL;
 CREATE OR REPLACE VIEW v_pack_batches AS
 SELECT q.sales_order_id,q.batch_id,q.batch_number,q.item_id,q.wo_id,q.work_order_number,q.name,q.code,q.quantity,
  q.verdict,q.previous_id,q.report_number,q.physical_stock,q.packed_stock,
- COALESCE(t.boxes,0) AS boxes,COALESCE(t.unchecked,0) AS unchecked,
+ COALESCE(t.unchecked_m,0) AS unchecked_m,COALESCE(t.boxes,0) AS boxes,COALESCE(t.unchecked,0) AS unchecked,
  COALESCE(t.ready_count,0) AS ready_count,COALESCE(t.ready_m,0) AS ready_m,COALESCE(t.ready_kg,0) AS ready_kg,
  COALESCE(t.kept_m,0) AS kept_m, q.physical_stock-q.packed_stock-COALESCE(t.boxed_m,0) AS loose_m
 FROM v_qc_batches q LEFT JOIN (
- SELECT batch_id,COUNT(*) AS boxes,SUM(metres) AS boxed_m,SUM(disposition IS NULL) AS unchecked,
+ SELECT batch_id,COUNT(*) AS boxes,SUM(metres) AS boxed_m,SUM(disposition IS NULL) AS unchecked,SUM(IF(disposition IS NULL,metres,0)) AS unchecked_m,
  SUM(IF(disposition='PACK',1,0)) AS ready_count,SUM(IF(disposition='PACK',metres,0)) AS ready_m,
  SUM(IF(disposition='PACK',weight_kg,0)) AS ready_kg,SUM(IF(disposition='KEEP',metres,0)) AS kept_m
  FROM v_pack_cartons WHERE label_id IS NULL GROUP BY batch_id
@@ -79,6 +79,13 @@ END $$
 DROP PROCEDURE IF EXISTS sp_packing_get $$
 CREATE PROCEDURE sp_packing_get(IN p_actor CHAR(36),IN p_order CHAR(36))
 BEGIN
+  CALL sp_packing_get_page(p_actor,p_order,0);
+END $$
+
+DROP PROCEDURE IF EXISTS sp_packing_get_page $$
+CREATE PROCEDURE sp_packing_get_page(IN p_actor CHAR(36),IN p_order CHAR(36),IN p_offset INT)
+BEGIN
+  SET p_offset=GREATEST(0,COALESCE(p_offset,0));
  CALL sp_require_permission(p_actor,'Dispatch','read');
  SELECT o.id,o.status,o.order_number,o.customer_name,o.delivery_date,
    EXISTS(SELECT 1 FROM workflow_owner WHERE user_id=p_actor) AS is_owner,
@@ -87,7 +94,7 @@ BEGIN
  SELECT * FROM v_pack_lines WHERE sales_order_id=p_order ORDER BY code;
  SELECT * FROM v_pack_batches WHERE sales_order_id=p_order ORDER BY batch_number;
  SELECT c.* FROM v_pack_cartons c JOIN v_pack_batches b ON b.batch_id=c.batch_id
- WHERE c.sales_order_id=p_order ORDER BY c.label_id IS NOT NULL,c.disposition IS NOT NULL,c.serial;
+ WHERE c.sales_order_id=p_order ORDER BY c.label_id IS NOT NULL,c.disposition IS NOT NULL,c.serial LIMIT 101 OFFSET p_offset;
  SELECT j.job_card_id,j.workstation_code,j.good_qty,j.fg_batch_number,j.fg_name,j.boxed,j.status,j.cartons_locked
  FROM v_run_summary j WHERE j.sales_order_id=p_order ORDER BY j.workstation_code;
  SELECT n.id,n.dn_number,n.status,p.carton_count,p.metres,p.weight_kg,p.leftover_m,p.storage_note,p.split_reason,
@@ -127,7 +134,16 @@ BEGIN
  SELECT batch_id,metres,weight_kg,disposition INTO v_batch,v_m,v_kg,v_existing FROM v_pack_cartons
  WHERE serial=v_pc AND sales_order_id=p_order AND label_id IS NULL FOR UPDATE;
  IF v_batch IS NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Serial is missing, voided, already packed or belongs to another order.'; END IF;
- IF p_action='RESET' THEN
+ IF p_action='DEFER' AND v_existing='PACK' THEN
+   UPDATE packing_checks SET disposition='KEEP' WHERE serial=v_pc AND label_id IS NULL;
+ ELSEIF p_action='INCLUDE' AND v_existing='KEEP' THEN
+   CALL sp_dispatch_check_batch(p_order,v_batch,v_m,1);
+   IF NOT EXISTS(SELECT 1 FROM v_pack_lines l JOIN batches b ON b.item_id=l.item_id
+       WHERE l.sales_order_id=p_order AND b.id=v_batch AND l.remaining_m>=v_m) THEN
+     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='This carton exceeds the remaining product quantity.';
+   END IF;
+   UPDATE packing_checks SET disposition='PACK' WHERE serial=v_pc AND label_id IS NULL;
+ ELSEIF p_action='RESET' THEN
    IF v_existing IS NULL OR COALESCE(TRIM(p_reason),'')='' THEN
      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Give a reason to reopen a checked carton.';
    END IF;
@@ -148,7 +164,7 @@ BEGIN
    INSERT INTO packing_checks(serial,disposition,checked_m,checked_kg,checked_by) VALUES(v_pc,p_action,v_m,v_kg,p_actor);
  END IF;
  INSERT INTO order_events(order_id,actor_id,action,detail,snapshot) VALUES(p_order,p_actor,
-   CASE p_action WHEN 'PACK' THEN 'Carton verified' WHEN 'KEEP' THEN 'Carton set aside' ELSE 'Carton reopened' END,
+   CASE p_action WHEN 'DEFER' THEN 'Carton deferred' WHEN 'INCLUDE' THEN 'Carton included' WHEN 'PACK' THEN 'Carton verified' WHEN 'KEEP' THEN 'Carton set aside' ELSE 'Carton reopened' END,
    CONCAT(v_pc,' / ',v_m,' m / ',v_kg,' kg',IF(p_action='RESET',CONCAT(' / ',p_reason),'')),
    JSON_OBJECT('serial',v_pc,'previous',v_existing,'action',p_action));
  COMMIT;
@@ -167,6 +183,13 @@ DROP PROCEDURE IF EXISTS sp_packing_finish $$
 CREATE PROCEDURE sp_packing_finish(IN p_actor CHAR(36),IN p_order CHAR(36),IN p_count INT,
  IN p_storage VARCHAR(240),IN p_split VARCHAR(240),OUT p_note CHAR(36))
 BEGIN
+ CALL sp_packing_shipment(p_actor,p_order,p_count,p_storage,p_split,0,p_note);
+END $$
+
+DROP PROCEDURE IF EXISTS sp_packing_shipment $$
+CREATE PROCEDURE sp_packing_shipment(IN p_actor CHAR(36),IN p_order CHAR(36),IN p_count INT,
+ IN p_storage VARCHAR(240),IN p_split VARCHAR(240),IN p_partial BOOLEAN,OUT p_note CHAR(36))
+BEGIN
  DECLARE v_n INT; DECLARE v_m DECIMAL(23,3); DECLARE v_kg DECIMAL(23,3); DECLARE v_left DECIMAL(23,3);
  DECLARE v_dn VARCHAR(60); DECLARE v_code VARCHAR(60); DECLARE v_serial VARCHAR(60); DECLARE v_label CHAR(36);
  DECLARE v_batch CHAR(36); DECLARE v_qty DECIMAL(16,3); DECLARE v_done BOOLEAN DEFAULT FALSE;
@@ -179,13 +202,13 @@ BEGIN
  START TRANSACTION;
  CALL sp_packing_lock(p_actor,p_order);
  SET p_storage=NULLIF(TRIM(p_storage),''); SET p_split=NULLIF(TRIM(p_split),'');
- SELECT SUM(ready_count),SUM(ready_m),SUM(ready_kg),SUM(loose_m+kept_m),
-   JSON_ARRAYAGG(JSON_OBJECT('batch',batch_number,'loose',loose_m,'kept',kept_m,'packed',ready_m,'qc',report_number))
+ SELECT SUM(ready_count),SUM(ready_m),SUM(ready_kg),SUM(loose_m+kept_m+unchecked_m),
+   JSON_ARRAYAGG(JSON_OBJECT('batch',batch_number,'loose',loose_m,'kept',kept_m,'unchecked',unchecked_m,'packed',ready_m,'qc',report_number))
  INTO v_n,v_m,v_kg,v_left,v_balances FROM v_pack_batches WHERE sales_order_id=p_order;
  IF COALESCE(v_n,0)=0 OR NOT (p_count <=> v_n) THEN
    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Physical carton count must match the verified cartons to ship.';
  END IF;
- IF EXISTS(SELECT 1 FROM v_pack_batches WHERE sales_order_id=p_order AND (unchecked>0 OR loose_m<0))
+ IF EXISTS(SELECT 1 FROM v_pack_batches WHERE sales_order_id=p_order AND (loose_m<0 OR (unchecked>0 AND NOT COALESCE(p_partial,0))))
     OR EXISTS(SELECT 1 FROM v_pack_cartons WHERE sales_order_id=p_order AND label_id IS NULL
        AND (checked_m<>metres OR checked_kg<>weight_kg)) THEN
    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Check all cartons and resolve any stock discrepancy before packing.';
@@ -193,7 +216,8 @@ BEGIN
  IF EXISTS(SELECT 1 FROM v_pack_lines WHERE sales_order_id=p_order AND remaining_m<0) THEN
    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Packed metres exceed the order for this product.';
  END IF;
- IF EXISTS(SELECT 1 FROM v_pack_lines WHERE sales_order_id=p_order AND remaining_m>0) THEN
+ IF EXISTS(SELECT 1 FROM v_pack_lines WHERE sales_order_id=p_order AND remaining_m>0)
+    OR EXISTS(SELECT 1 FROM v_pack_batches WHERE sales_order_id=p_order AND unchecked>0) THEN
    IF p_split IS NULL OR NOT EXISTS(SELECT 1 FROM workflow_owner WHERE user_id=p_actor) THEN
      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Incomplete order. Only the assigned owner can approve a split shipment with a reason.';
    END IF;

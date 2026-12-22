@@ -5,7 +5,7 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 OBJECTS = {
     25: "replacement_runs v_released_work v_schedule_busy sp_order_schedule",
-    26: "v_original_targets v_run_targets v_run_summary sp_run_transfer",
+    26: "v_original_targets v_run_targets v_run_summary sp_run_transfers sp_run_transfer",
     14: "sp_check_booking sp_job_card_plan sp_job_card_unplan",
     4: ("sp_shortage_draft sp_po_create_for_shortage sp_note_transport sp_work_order_update "
         "sp_work_order_delete sp_job_card_create sp_job_card_set_status sp_job_card_delete sp_production_record"),
@@ -19,18 +19,19 @@ OBJECTS = {
 }
 
 
-def render():
+def render(objects=OBJECTS):
     yield "SET NAMES utf8mb4;\nDELIMITER $$"
-    for number, names in OBJECTS.items():
+    for number, names in objects.items():
         sql = next(ROOT.glob(f"{number:02}_*.sql")).read_text(encoding="utf-8")
         for name in names.split():
             kind = ("PROCEDURE" if name.startswith("sp_") else
+                    "FUNCTION" if name.startswith("fn_") else
                     "OR REPLACE VIEW" if name.startswith("v_") else "TABLE IF NOT EXISTS")
-            end = r"\$\$" if kind == "PROCEDURE" else r"(?:;|\$\$)$"
+            end = r"\$\$" if kind in ("PROCEDURE", "FUNCTION") else r"(?:;|\$\$)$"
             pattern = rf"^CREATE {kind} {name}\b.*?{end}"
             definition, = re.findall(pattern, sql, re.MULTILINE | re.DOTALL)
-            if kind == "PROCEDURE":
-                yield f"DROP PROCEDURE IF EXISTS {name} $$"
+            if kind in ("PROCEDURE", "FUNCTION"):
+                yield f"DROP {kind} IF EXISTS {name} $$"
             yield definition.rstrip(";$ ") + " $$"
     yield "DELIMITER ;"
 

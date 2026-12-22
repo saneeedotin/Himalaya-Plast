@@ -230,7 +230,14 @@ check('the new fields are listed, with the limits flag only on the number', isse
 step('the product gets a limit on the new field', fn () => Db::call('sp_item_spec_save', [$admin, $fg, 'Black', json_encode([
     ['parameter' => 'PIN', 'target' => 5, 'min' => 4.9, 'max' => 5.1], ['parameter' => 'WIDTH', 'max' => 11.8], ['parameter' => 'WEIGHT', 'min' => 28, 'max' => 30],
     ['parameter' => "T$tag", 'min' => 1.5, 'max' => 2.5]])]));
+$added[] = saveField($admin,null,"CL$tag",'Colour','CHOICE',null,'BLACK=Black;NOT_OK=Not OK','NOT_OK',0,63,1);
 $sheetN = openSheet($admin, $jc1);
+Db::pdo()->prepare("UPDATE items SET colour='Grey' WHERE id=?")->execute([$fg]);
+$greyFields=array_column(Db::call('sp_qc_sheet_get',[$admin,$sheetN])[4],null,'code');
+check('Grey is available for a grey product', $greyFields["CL$tag"]['choices']==='GREY=Grey;NOT_OK=Not OK');
+step('record grey reading',fn()=>addRow($admin,$sheetN,["CL$tag"=>'GREY']));
+refuses('black cannot pass on the grey sheet',fn()=>addRow($admin,$sheetN,["CL$tag"=>'BLACK']),'listed choices');
+Db::pdo()->prepare("UPDATE items SET colour='Black' WHERE id=?")->execute([$fg]);
 $ok = addRow($admin, $sheetN, ["T$tag" => '2.0', "C$tag" => 'GOOD', "N$tag" => 'first coil']);
 $thin = addRow($admin, $sheetN, ["T$tag" => '1.2', "C$tag" => 'SCRATCH', "N$tag" => 'edge']);
 $gN = Db::call('sp_qc_sheet_get', [$admin, $sheetN]);

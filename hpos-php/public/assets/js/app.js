@@ -551,7 +551,7 @@ document.querySelectorAll('[data-verify-carton]').forEach(form => {
     const match = code && matches.length === 1 ? matches[0] : null;
     rows.forEach(row => row.classList.toggle('packing-selected', row === match));
     if (!match) {
-      feedback.textContent = !code ? '' : matches.length ? 'Multiple matches. Use the HPOS serial.' : 'No matching carton on this order.';
+      feedback.textContent = !code ? '' : matches.length ? 'Multiple matches. Use the HPOS serial.' : 'No match on this page. Submit to check the entire order.';
       return;
     }
     const info = match.dataset;
@@ -579,3 +579,10 @@ document.querySelectorAll('[data-verify-carton]').forEach(form => {
   });
   checkCarton();
 });
+
+// Keep one-time redirect receipts out of bookmarks and subsequent form referrers.
+if (location.search.includes('_flash=')) {
+  const clean = new URL(location.href);
+  clean.searchParams.delete('_flash');
+  history.replaceState(history.state, '', clean);
+}

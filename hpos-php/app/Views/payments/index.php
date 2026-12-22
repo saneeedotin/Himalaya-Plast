@@ -10,7 +10,7 @@ $modes = App\Controllers\PaymentController::MODES; ?>
   <tbody>
   <?php foreach ($payments as $p): ?>
     <tr>
-      <td><?= e($p['payment_number']) ?></td>
+      <td id="payment-<?= e($p['id']) ?>"><?= e($p['payment_number']) ?></td>
       <td><?= e(substr((string) $p['payment_date'], 0, 10)) ?></td>
       <td><?= e($p['party_name']) ?> <small class="muted"><?= $p['party_type'] === 'CUSTOMER' ? 'in' : 'out' ?></small></td>
       <td><?= e($p['sales_invoice_number'] ?: $p['purchase_invoice_number'] ?: 'On account') ?></td>

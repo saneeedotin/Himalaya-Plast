@@ -22,13 +22,17 @@ SELECT x.item_id, ROUND(SUM(GREATEST(x.ordered - x.received, 0)), 3) AS incoming
          GROUP BY poi.purchase_order_id, poi.item_id) x
  GROUP BY x.item_id;
 
--- What each material used per day, over the days since it was first used in the last 30 (so a new material is not under-counted)
+-- A first-day issue often covers a whole run. Use at least one week as the
+-- observation window and exclude packaging returned by carton corrections.
 CREATE OR REPLACE VIEW v_rm_usage AS
-SELECT item_id, ROUND(SUM(quantity), 3) AS used_30d,
-       ROUND(SUM(quantity) / LEAST(30, GREATEST(1, DATEDIFF(CURDATE(), MIN(DATE(created_at))) + 1)), 3) AS daily_use
-  FROM stock_ledger_entries
- WHERE movement_type = 'CONSUMPTION' AND created_at >= NOW() - INTERVAL 30 DAY
- GROUP BY item_id;
+SELECT l.item_id, ROUND(SUM(l.quantity), 3) AS used_30d,
+       DATEDIFF(CURDATE(), MIN(DATE(l.created_at))) + 1 AS history_days,
+       ROUND(SUM(l.quantity) / GREATEST(7, DATEDIFF(CURDATE(), MIN(DATE(l.created_at))) + 1), 3) AS daily_use
+  FROM stock_ledger_entries l
+ WHERE l.movement_type = 'CONSUMPTION' AND l.created_at >= CURDATE() - INTERVAL 29 DAY AND l.created_at <= NOW(3)
+   AND NOT EXISTS (SELECT 1 FROM stock_ledger_entries r WHERE r.reference_id=l.reference_id AND r.item_id=l.item_id
+                   AND l.notes='Carton packaging' AND r.movement_type='RECOVERY' AND r.notes='Voided carton packaging')
+ GROUP BY l.item_id;
 
 -- ORDER_NOW: stock plus what is coming is below the minimum, or runs out inside the lead time
 -- ORDER_SOON: runs out within a week after the lead time; OK otherwise
@@ -42,7 +46,7 @@ SELECT t.*,
            s.name AS supplier_name,
            COALESCE(b.physical_stock, 0) AS physical_stock,
            COALESCE(inc.incoming_qty, 0) AS incoming_qty,
-           COALESCE(u.daily_use, 0) AS daily_use,
+           COALESCE(u.daily_use, 0) AS daily_use, COALESCE(u.history_days, 0) AS history_days,
            COALESCE(b.physical_stock, 0) + COALESCE(inc.incoming_qty, 0) AS position_qty,
            IF(COALESCE(u.daily_use, 0) > 0, ROUND(COALESCE(b.physical_stock, 0) / u.daily_use, 1), NULL) AS days_left,
            GREATEST(COALESCE(u.daily_use, 0) * (IFNULL(i.lead_time_days, 7) + fn_setting_num('cover_days', 14)), i.min_stock_level) AS target_qty,
@@ -100,11 +104,11 @@ BEGIN
   IF NULLIF(p_supplier_id, '') IS NULL OR NOT EXISTS (SELECT 1 FROM suppliers WHERE id = p_supplier_id AND status = 'ACTIVE') THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Choose an active supplier';
   END IF;
-  SELECT COUNT(*) INTO v_ok
+  SELECT COUNT(DISTINCT i.id) INTO v_ok
     FROM JSON_TABLE(p_lines, '$[*]' COLUMNS (item_id CHAR(36) PATH '$.itemId', qty DECIMAL(16,3) PATH '$.qty' DEFAULT '0' ON EMPTY DEFAULT '0' ON ERROR)) jt
     JOIN items i ON i.id = (jt.item_id COLLATE utf8mb4_unicode_ci) AND i.category IN ('RAW_MATERIAL', 'PACKAGING')
    WHERE jt.qty > 0;
-  IF v_ok <> v_n THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Every line needs a raw material or packaging item and a quantity above zero'; END IF;
+  IF v_ok <> v_n THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Each raw material or packaging item needs one line with quantity above zero'; END IF;
   SELECT po.po_number, i.name INTO v_dup, v_dupname
     FROM JSON_TABLE(p_lines, '$[*]' COLUMNS (item_id CHAR(36) PATH '$.itemId')) jt
     JOIN purchase_order_items poi ON poi.item_id = (jt.item_id COLLATE utf8mb4_unicode_ci)

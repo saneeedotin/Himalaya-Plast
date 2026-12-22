@@ -128,6 +128,7 @@ final class Db
         // Constraint failures a user can cause with ordinary input get a readable message.
         $key = preg_match("/for key '(?:[^'.]+\\.)?([^']+)'/", $text, $m) ? $m[1] : null;
         return match ($errno) {
+            1264, 1690 => new AppError('A quantity, rate or calculated amount is too large. Check the values and units.', 0, $e),
             1062 => new AppError('A record with the same value already exists' . ($key ? " ($key)" : '') . '.', 0, $e),
             1451, 1452 => new AppError('This record is linked to other records and cannot be changed that way.', 0, $e),
             3819 => new AppError('One of the values is not allowed' . (preg_match("/'([^']+)'/", $text, $c) ? " ({$c[1]})" : '') . '.', 0, $e),

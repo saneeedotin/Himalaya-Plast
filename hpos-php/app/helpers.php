@@ -39,7 +39,7 @@ function asset(string $path): string
 
 function redirect(string $path): never
 {
-    header('Location: ' . url($path), true, 303);
+    header('Location: ' . url(App\Core\Flash::destination($path)), true, 303);
     // The response is complete: release the session lock and let the browser follow the redirect while anything
     // left to do (Web Push for what this request raised) runs after it.
     header('Content-Length: 0');
@@ -493,4 +493,15 @@ function client_ip(): string
 function client_agent(): string
 {
     return substr((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 255);
+}
+
+/** Each register query requests one extra row to detect the next page without a count query. */
+function register_pages(string $path, int $page, array $rows, string $anchor = '', string $key = 'page'): string
+{
+    if ($page === 1 && count($rows) <= 100) return '';
+    $base = url($path) . (str_contains($path, '?') ? '&' : '?') . $key . '=';
+    $link = static fn(int $n, string $label) => '<a class="btn" href="' . e($base.$n.$anchor) . '">' . $label . '</a>';
+    return '<nav class="head-actions" aria-label="' . ($key === 'history' ? 'History pages' : 'Carton pages') . '">'
+        . ($page > 1 ? $link($page-1, 'Previous') : '') . ' Page ' . $page . ' '
+        . (count($rows) > 100 ? $link($page+1, 'Next') : '') . '</nav>';
 }

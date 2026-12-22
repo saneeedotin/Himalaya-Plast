@@ -28,6 +28,7 @@ try {
   $fg = Id $r.Location
   $r = Post $s '/boms/new' '/boms' @(@('name', "BOM $tag"), @('fg_item_id', $fg), @('output_qty', '100'), @('scrap_percent', '2.5'), @('rm_item_id[]', $rm), @('qty_per_unit[]', '5'))
   Ok 'master data set up' ($r.StatusCode -eq 303 -and $cust -and $rm -and $fg)
+  $today = (Get-FactoryTime).ToString('yyyy-MM-dd')
   $future = (Get-FactoryTime).AddDays(10).ToString('yyyy-MM-dd')
 
   $r = Post $s '/enquiries/new' '/enquiries' @(@('customer_id',$cust),@('contact',"Contact $tag"),@('channel','Phone'),@('requirement','Black gasket'),@('metres','150'),@('requested_date',$future))
@@ -36,6 +37,8 @@ try {
   $quote = "/quotations/$enquiry"
   $r = Get-Page $s "/enquiries/$enquiry"
   Ok 'enquiry links to quote form' ($r.Content -match "$quote/new")
+  $prefill = (Get-Page $s "$quote/new").Content
+  Ok 'first quote reuses enquiry specification, metres and delivery date' ($prefill -match 'value="Black gasket"' -and $prefill -match 'value="150"' -and $prefill.Contains('value="' + $future + '"'))
   $fields = @(@('delivery_date',$future),@('valid_until',$future),@('terms','30 days'),@('item_id[]',$fg),@('specification[]','Black'),@('qty[]','150'),@('rate[]','10.50'))
   $r = Post $s "$quote/new" $quote ($fields + (, @('revision','0')))
   Ok 'save quotation' ($r.StatusCode -eq 303 -and $r.Location.EndsWith('?v=1')) "$($r.StatusCode)"
@@ -44,14 +47,14 @@ try {
   $r = Post $s $quote "$quote/sent" @(, @('revision','1'))
   $r = Get-Page $s $quote
   Ok 'sent quotation accepts a PO' ($r.Content -match 'Submit PO for owner approval' -and $r.Content -match 'customer-pos/new\?quote=')
-  $parsed = @{ number="QPO-$tag"; date=$future; delivery='2025-01-01'; lines=@(@{code="FG$tag";description='Gasket';qty='155';rate='10.5'}) } | ConvertTo-Json -Compress -Depth 4
+  $parsed = @{ number="QPO-$tag"; date=$today; delivery='2025-01-01'; lines=@(@{code="FG$tag";description='Gasket';qty='155';rate='10.5'}) } | ConvertTo-Json -Compress -Depth 4
   $fileId = (Db-Call 'sp_customer_po_file_add' @('@admin','sample.pdf','application/pdf',"fixture-$tag",$parsed))[0][0].id
   $r = Get-Page $s "/orders/new?file=$fileId"
   Ok 'direct upload offers an existing quotation' ($r.Content -match "$quote\?v=1&amp;file=$fileId")
   $comparison = "$($quote)?v=1&file=$fileId"
   $r = Get-Page $s $comparison
   Ok 'compare PO details, flag quantity and delivery differences' ($r.Content -match 'Could not match every product' -and $r.Content -match 'PO shows delivery' -and $r.Content -match "QPO-$tag")
-  $r = Post $s $comparison "$quote/order" @(@('revision','1'),@('reference',"QPO-$tag"),@('po_date',$future),@('verified','1'),@('file_id',$fileId))
+  $r = Post $s $comparison "$quote/order" @(@('revision','1'),@('reference',"QPO-$tag"),@('po_date',$today),@('verified','1'),@('file_id',$fileId))
   $converted = Id $r.Location
   $r = Get-Page $s "/orders/$converted"
   Ok 'quoted PO is pending with original enquiry and version' ($r.Content -match 'Awaiting' -and $r.Content -match "/enquiries/$enquiry" -and $r.Content -match 'Quotation prepared')
@@ -66,7 +69,7 @@ try {
   Ok 'approved PO is in planning queue' ($r.Content -match "/planning/orders/$converted")
   $r = Post $s '/orders' "/orders/$converted/step" @(@('revision','1'),@('step','REOPEN'),@('edit_after_return','1'),@('reason','Adjust dates'))
   Ok 'owner can withdraw approval and edit' ($r.Location.EndsWith("/orders/$converted/edit"))
-  $r = Post $s "/orders/$converted" "/orders/$converted/step" @(@('revision','1'),@('step','SUBMIT'),@('reference',"QPO-$tag"),@('po_date',$future))
+  $r = Post $s "/orders/$converted" "/orders/$converted/step" @(@('revision','1'),@('step','SUBMIT'),@('reference',"QPO-$tag"),@('po_date',$today))
   $r = Post $s "/orders/$converted" "/orders/$converted/step" @(@('revision','2'),@('step','APPROVE'))
   $r = Post $s '/workstations/new' '/workstations' @(@('code',"PLAN$tag"),@('name',"Extruder $tag"),@('status','IDLE'),@('hourly_rate','50'))
   $machine = Id $r.Location
@@ -79,6 +82,16 @@ try {
   $r = Get-Page $s "/orders/$converted"
   Ok 'planned order shows machine and shortage' ($r.Content -match "PLAN$tag" -and $r.Content -match 'not enough raw material' -and $r.Content -notmatch 'Release to production')
   $r = Post $s "/orders/$converted" "/orders/$converted/status" @(, @('status','CANCELLED'))
+
+  # A manual customer PO and its lines go into one approval request.
+  $manualPage = '/orders/new?po=1'
+  $manualForm = (Get-Page $s $manualPage).Content
+  Ok 'manual PO form includes order lines and PO fields' ($manualForm -match 'name="reference"' -and $manualForm -match 'name="item_id' -and $manualForm -match 'Submit PO for approval')
+  $direct = (Order-Pairs $cust $future @(, @($fg, '20', '10'))) + @(@('manual_po','1'),@('reference',"DIRECT-$tag"),@('po_date',$today))
+  $r = Post $s $manualPage '/orders' $direct
+  Ok 'direct manual PO goes straight to owner review' ($r.StatusCode -eq 303 -and (Get-Page $s $r.Location).Content -match 'Approve PO')
+  $r = Post $s $manualPage '/orders' $direct
+  Ok 'duplicate direct PO is refused and entered values remain' ($r.StatusCode -eq 422 -and $r.Content -match 'already linked' -and $r.Content -match "DIRECT-$tag" -and $r.Content -match 'value="20"')
 
   # form validation
   $r = Post $s '/orders/new' '/orders' (Order-Pairs '' $future @(, @($fg, '500', '40')))
@@ -232,8 +245,10 @@ try {
   # Run the last sales draft through release, lot issue, operator entry and carton correction.
   $orderPage = "/orders/$E"
   Post $s '/stock/receive' '/stock/receive' @(@('item_code',"RM$tag"),@('bags','1'),@('qty','100')) | Out-Null
-  Post $s $orderPage "$orderPage/step" @(@('step','SUBMIT'),@('reference',"RUN-$tag"),@('po_date',$future),@('revision','0')) | Out-Null
+  Post $s $orderPage "$orderPage/step" @(@('step','SUBMIT'),@('reference',"RUN-$tag"),@('po_date',$today),@('revision','0')) | Out-Null
   Post $s $orderPage "$orderPage/step" @(@('step','APPROVE'),@('revision','1')) | Out-Null
+  Ok 'Items shows approved PO demand' ((Get-Page $s '/items').Content -match 'Approved POs')
+  Ok 'Stock overview shows approved PO demand' ((Get-Page $s '/stock').Content -match 'Approved POs')
   $planPage = "/planning/orders/$E"
   $line = [regex]::Match((Get-Page $s $planPage).Content,'name="machine\[([0-9a-f-]{36})\]"').Groups[1].Value
   Post $s $planPage $planPage @(@('revision','1'),@('version','0'),@('priority','Urgent'),@("machine[$line]",$machine),@("start[$line]",$future),@("end[$line]",$future)) | Out-Null
@@ -249,7 +264,11 @@ try {
     Ok 'issue form shows lot and exact need' ($lot -and $issuePage -match '0.513')
     $transfer = @(@('kind','ISSUE'),@('qty','0.513'),@('item',$rm),@('batch',$lot),@('revision','0'),@('back',$run))
     Ok 'operator cannot issue stock' ((Post $op.Session $run $issue $transfer).StatusCode -eq 403)
-    Post $s $issue $issue $transfer | Out-Null
+    $proposal = [Net.WebUtility]::HtmlDecode([regex]::Match($issuePage,'name="plan" value="([^"]+)"').Groups[1].Value)
+    Ok 'job proposes exact quantity from available lot' ($proposal -and ($proposal | ConvertFrom-Json)[0].qty -eq '0.513')
+    $all = @(@('kind','ISSUE_ALL'),@('plan',$proposal),@('back',$run))
+    Ok 'operator cannot issue all' ((Post $op.Session $run $issue $all).StatusCode -eq 403)
+    Post $s $issue $issue $all | Out-Null
     Ok 'issued lot visible on run' ((Get-Page $s $run).Content -match '0.513 Kg at machine')
     $checklist = "/job-cards/$job/checklist"
     foreach ($step in 'MATERIAL_VERIFY','MATERIAL_CHANGE','HOPPER_LOADING','DIE_CHANGE','AIR_PRESSURE','TRIAL_PRODUCTION','FIRST_QUALITY','PRODUCTION_STARTED') {
@@ -264,8 +283,9 @@ try {
     Post $op.Session $run "/job-cards/$job/cartons" @(@('revision','0'),@('printed','R-36'),@('metres','8'),@('weight','0.51')) | Out-Null
     $html = (Get-Page $s $run).Content
     Ok 'carton, weight and unboxed metres' ($html -match 'R-36' -and $html -match '8 m · 0.51 kg' -and $html -match '2 m</dd>')
+    Ok 'next serial and length capped to remaining metres' ($html -match 'name="printed"[^>]*value="R-37"' -and $html -match 'name="metres"[^>]*value="2"')
     Ok 'order history records carton' ((Get-Page $s $orderPage).Content -match 'Carton recorded')
-    Ok 'printed serial finds production run' ((Get-Page $s '/production/cartons?q=R-36').Content -match "$run#PC-")
+    Ok 'printed serial finds production run' ((Get-Page $s '/production/cartons?q=R-36').Content -match "$run\?carton=PC-[^#]+#PC-")
     Ok 'order search finds carton' ((Get-Page $s "/production/cartons?q=FG$tag").Content -match 'R-36')
     Ok 'unrelated serial gives no results' ((Get-Page $s "/production/cartons?q=missing-$tag").Content -match 'No matching cartons')
   }

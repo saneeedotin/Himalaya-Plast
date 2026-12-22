@@ -79,7 +79,7 @@ $started = (float) $order['produced_qty'] > 0; ?>
 <?php if ($material): ?>
 <div class="card flush">
 <table class="table">
-  <thead><tr><th>Raw material</th><th class="num">Needed</th><th class="num">In stock</th><th class="num">Reserved for others</th><th class="num">Available</th><th class="num">Short by</th><th>Status</th></tr></thead>
+  <thead><tr><th>Raw material</th><th class="num">Needed</th><th class="num">In stock</th><th class="num">Reserved for others</th><th class="num">Unreserved</th><th class="num">Short by</th><th>Status</th></tr></thead>
   <tbody>
   <?php foreach ($material as $m): ?>
     <tr>
@@ -169,12 +169,13 @@ $started = (float) $order['produced_qty'] > 0; ?>
   </tbody>
 </table>
 </div>
+<div id="cartons"><?= register_pages('/orders/'.$id,$page,$cartons,'#cartons') ?></div>
 <?php if ($cartons): ?>
 <div class="card flush">
 <table class="table">
   <thead><tr><th>Carton</th><th>Batch</th><th class="num">Quantity</th><th>Scanned</th></tr></thead>
   <tbody>
-  <?php foreach ($cartons as $c): ?>
+  <?php foreach (array_slice($cartons,0,100) as $c): ?>
     <tr><td><?= e($c['carton_code']) ?></td><td><?= e($c['batch_number']) ?></td><td class="num"><?= e(fmt_num($c['quantity'], 3)) ?></td><td><?= (int) $c['scanned'] === 1 ? e(fmt_dt($c['scanned_at'])) . ' ' . e($c['scanned_by_name']) : '' ?></td></tr>
   <?php endforeach; ?>
   </tbody>
@@ -224,16 +225,17 @@ $started = (float) $order['produced_qty'] > 0; ?>
 <?php endif; ?>
 
 <h2 id="order-history">Order history</h2>
+<?= register_pages('/orders/'.$id,$historyPage,$events,'#order-history','history') ?>
 <section class="card">
   <ol class="order-history">
-    <?php foreach ($events as $event):
+    <?php foreach (array_slice($events,0,100) as $event):
       $label = ['CREATED'=>'Draft created','EDITED'=>'Draft edited','PROFORMA_SENT'=>'Quotation recorded',
         'SUBMIT'=>'PO submitted','APPROVE'=>'PO approved','REJECT'=>'PO rejected','RETURN'=>'Returned to Sales','REOPEN'=>'Approval withdrawn',
         'PLAN'=>'Production planned','RELEASED'=>'Released to production','CANCELLED'=>'Order cancelled'][$event['action']] ?? $event['action']; ?>
       <li><strong><?= e($label) ?></strong><span><?= e($event['detail']) ?></span>
         <small><?= $event['name'] ? e($event['name']) . ' · ' : '' ?><?= e(fmt_dt($event['created_at'])) ?></small></li>
     <?php endforeach; ?>
-    <?php if (!in_array('CREATED',array_column($events,'action'),true)): ?>
+    <?php if (!$po['has_creation'] && count($events)<=100): ?>
       <li>Existing order · Earlier decisions were not recorded<small><?= e(fmt_dt($order['transaction_date'])) ?></small></li>
     <?php endif; ?>
   </ol>

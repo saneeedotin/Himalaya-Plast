@@ -237,6 +237,19 @@ BEGIN
 END $$
 
 -- p_values: [{"code":"PIN","value":"5.02"}, {"code":"FITTING","value":"OK"}, ...]; empty values are ignored
+-- Some installations use the original two-choice colour check. Keep its
+-- failure option and adapt the passing label only for a grey product.
+DROP FUNCTION IF EXISTS fn_qc_choices $$
+CREATE FUNCTION fn_qc_choices(p_code VARCHAR(30), p_label VARCHAR(60), p_choices VARCHAR(255), p_colour VARCHAR(40))
+RETURNS VARCHAR(255) DETERMINISTIC NO SQL
+BEGIN
+  IF (p_code IN ('COLOUR','COLOR') OR TRIM(p_label) IN ('Colour','Color'))
+     AND TRIM(p_colour) IN ('Grey','Gray') AND p_choices REGEXP '^BLACK=Black;NOT_OK=Not OK$' THEN
+    RETURN CONCAT('GREY=Grey;',SUBSTRING_INDEX(p_choices,';',-1));
+  END IF;
+  RETURN p_choices;
+END $$
+
 DROP PROCEDURE IF EXISTS sp_qc_sheet_add_row $$
 CREATE PROCEDURE sp_qc_sheet_add_row(IN p_actor CHAR(36), IN p_sheet_id CHAR(36), IN p_measured_at DATETIME, IN p_values JSON, OUT p_out CHAR(36))
 BEGIN
@@ -255,7 +268,10 @@ BEGIN
   CREATE TEMPORARY TABLE tmp_qc_vals (field_id CHAR(36) NOT NULL, code VARCHAR(30) NOT NULL, label VARCHAR(60) NOT NULL, kind VARCHAR(10) NOT NULL, choices VARCHAR(255) NULL,
     bad_values VARCHAR(255) NULL, raw_value VARCHAR(200) NOT NULL, num_value DECIMAL(14,4) NULL, is_bad TINYINT NOT NULL DEFAULT 0, PRIMARY KEY (field_id)) ENGINE=MEMORY;
   INSERT INTO tmp_qc_vals (field_id, code, label, kind, choices, bad_values, raw_value)
-  SELECT f.id, f.code, f.label, f.kind, f.choices, f.bad_values, TRIM(jt.val)
+  SELECT f.id, f.code, f.label, f.kind,
+         fn_qc_choices(f.code,f.label,f.choices,(SELECT COALESCE(NULLIF(i.colour,''),s.colour)
+           FROM qc_sheets s JOIN items i ON i.id=s.item_id WHERE s.id=p_sheet_id)),
+         f.bad_values, TRIM(jt.val)
     FROM JSON_TABLE(IFNULL(p_values, JSON_ARRAY()), '$[*]' COLUMNS (code VARCHAR(30) PATH '$.code', val VARCHAR(200) PATH '$.value')) jt
     JOIN qc_fields f ON f.code = (jt.code COLLATE utf8mb4_unicode_ci) AND f.is_active = 1
    WHERE TRIM(IFNULL(jt.val, '')) <> ''
@@ -266,7 +282,7 @@ BEGIN
   UPDATE tmp_qc_vals SET num_value = CAST(raw_value AS DECIMAL(14,4)) WHERE kind = 'NUMBER' AND raw_value REGEXP '^[0-9]+(\\.[0-9]+)?$';
   SELECT label INTO v_bad FROM tmp_qc_vals WHERE kind = 'NUMBER' AND num_value IS NULL LIMIT 1;
   IF v_bad IS NOT NULL THEN DROP TEMPORARY TABLE tmp_qc_vals; SET v_bad = CONCAT(LEFT(v_bad, 60), ' must be a number, zero or more'); SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = v_bad; END IF;
-  SELECT label INTO v_bad FROM tmp_qc_vals WHERE kind = 'CHOICE' AND CONCAT(';', choices) NOT LIKE CONCAT('%;', raw_value, '=%') LIMIT 1;
+  SELECT label INTO v_bad FROM tmp_qc_vals WHERE kind = 'CHOICE' AND (raw_value REGEXP '[;=]' OR LOCATE(BINARY CONCAT(';',raw_value,'='),BINARY CONCAT(';',choices))=0) LIMIT 1;
   IF v_bad IS NOT NULL THEN DROP TEMPORARY TABLE tmp_qc_vals; SET v_bad = CONCAT(LEFT(v_bad, 60), ' must be one of the listed choices'); SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = v_bad; END IF;
   IF p_measured_at IS NOT NULL AND p_measured_at > NOW() + INTERVAL 10 MINUTE THEN DROP TEMPORARY TABLE tmp_qc_vals; SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'The time cannot be in the future'; END IF;
   SELECT name INTO v_name FROM users WHERE id = p_actor;
@@ -338,7 +354,9 @@ BEGIN
   SELECT sp.parameter, sp.target, sp.min_value, sp.max_value FROM qc_specs sp JOIN qc_sheets s ON s.item_id = sp.item_id WHERE s.id = p_id;
   SELECT v.row_id, f.code AS field_code, v.num_value, v.text_value
     FROM qc_sheet_values v JOIN qc_fields f ON f.id = v.field_id JOIN qc_sheet_rows r ON r.id = v.row_id WHERE r.sheet_id = p_id;
-  SELECT f.id, f.code, f.label, f.kind, f.unit, f.choices, f.has_limits, f.is_active
+  SELECT f.id, f.code, f.label, f.kind, f.unit,
+         fn_qc_choices(f.code,f.label,f.choices,(SELECT COALESCE(NULLIF(i.colour,''),s.colour)
+           FROM qc_sheets s JOIN items i ON i.id=s.item_id WHERE s.id=p_id)) AS choices, f.has_limits, f.is_active
     FROM qc_fields f
    WHERE f.is_active = 1 OR EXISTS (SELECT 1 FROM qc_sheet_values v JOIN qc_sheet_rows r ON r.id = v.row_id WHERE v.field_id = f.id AND r.sheet_id = p_id)
    ORDER BY f.sort_no, f.label;

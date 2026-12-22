@@ -51,14 +51,14 @@ $owner = $po['owner_name'] ?: 'the designated owner';
     <?php if (can('SalesOrders','create')): ?>
       <p><a href="<?= e(url('/customer-pos/new?order=' . $id)) ?>"><?= $doc ? 'Replace customer PO' : 'Attach customer PO' ?></a></p>
     <?php endif; ?>
-    <?php if (($events[0]['action'] ?? '') === 'RETURN'): ?>
-      <p class="alert alert-error">Returned for correction · <?= e($events[0]['detail']) ?></p>
+    <?php if ($po['return_reason'] !== null): ?>
+      <p class="alert alert-error">Returned for correction · <?= e($po['return_reason']) ?></p>
     <?php endif; ?>
     <form method="post" action="<?= $stepUrl ?>">
       <?= $stepFields ?>
       <div class="grid-2">
         <div><?= field('reference', 'Customer PO number', $pendingFile ? ($doc['data']['number'] ?? '') : $po['po_number'], ['required'=>true,'maxlength'=>100]) ?></div>
-        <div><?= field('po_date', 'PO date', $pendingFile ? ($doc['data']['date'] ?? '') : $po['po_date'], ['type'=>'date','required'=>true]) ?></div>
+        <div><?= field('po_date', 'PO date', $pendingFile ? ($doc['data']['date'] ?? '') : $po['po_date'], ['type'=>'date','max'=>date('Y-m-d'),'required'=>true]) ?></div>
       </div>
       <?php if ($pendingFile): ?>
         <input type="hidden" name="file_id" value="<?= e($pendingFile) ?>">
@@ -74,7 +74,7 @@ $owner = $po['owner_name'] ?: 'the designated owner';
       </form>
     </details><?php endif; ?>
   <?php elseif ($status === 'PENDING_APPROVAL'): ?>
-    <p>PO dated <b><?= e($po['po_date']) ?></b> · Awaiting <?= e($owner) ?>’s decision. Stock has not been reserved.</p>
+    <p>PO dated <b><?= e($po['po_date']) ?></b> · Awaiting <?= e($owner) ?>’s decision. Approval reduces available stock using the product recipes. Physical stock changes during production.</p>
     <?php if ($po['is_owner'] && $canUpdate): ?>
     <form method="post" action="<?= $stepUrl ?>">
       <?= $stepFields ?>
@@ -87,6 +87,7 @@ $owner = $po['owner_name'] ?: 'the designated owner';
     </form>
     <?php endif; ?>
   <?php elseif ($status === 'PO_APPROVED' || $status === 'PLANNED'): ?>
+    <?php if ($material): ?><p class="muted">These materials count against available stock under Approved POs. Release moves them to Reserved.</p><?php endif; ?>
     <?php if ($po['plan_note']): ?><p><b><?= e($po['priority']) ?> priority</b> · <?= e($po['plan_note']) ?></p><?php endif; ?>
     <?php foreach ($slots as $s): ?>
       <p><?= e($s['code'] . ' · ' . $s['machine'] . ($s['die'] ? ' / ' . $s['die'] : '') . ' · ' . $s['start_day'] . ' – ' . $s['end_day']) ?></p>

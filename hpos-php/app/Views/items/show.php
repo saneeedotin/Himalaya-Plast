@@ -15,6 +15,7 @@ $cats = App\Controllers\ItemController::CATEGORIES; ?>
     <div><dt>Standard cost</dt><dd><?= e(fmt_num($item['standard_cost'])) ?></dd></div>
     <div><dt>Minimum stock</dt><dd><?= e(fmt_num($item['min_stock_level'], 3)) ?></dd></div>
     <div><dt>In stock</dt><dd><?= e(fmt_num($item['physical_stock'], 3)) ?></dd></div>
+    <div><dt>Approved POs</dt><dd><?= e(fmt_num($item['po_demand'], 3)) ?></dd></div>
     <div><dt>Reserved</dt><dd><?= e(fmt_num($item['reserved_stock'], 3)) ?></dd></div>
     <div><dt>Available</dt><dd><?= e(fmt_num($item['available_stock'], 3)) ?> <?= (int) $item['reorder_alert'] === 1 ? pill('Reorder', 'warn') : '' ?></dd></div>
   </dl>
@@ -72,6 +73,28 @@ $cats = App\Controllers\ItemController::CATEGORIES; ?>
   </dl>
   <?php endif; ?>
   <p class="muted"><a href="<?= e(url('/buying-advice')) ?>">Buying advice</a> uses these to say when to order and how much.</p>
+</section>
+<?php endif; ?>
+
+<?php if ($item['category']==='FINISHED_GOODS'): ?>
+<section class="card" id="packaging">
+  <h2>Packaging per carton</h2>
+  <p>Recording a production carton deducts these quantities from stores. Voiding it returns the original quantities.</p>
+  <?php if (!$materials): ?><p>No packaging configured. Cartons will use no additional stock.</p><?php endif; ?>
+  <?php foreach ($materials as $m): ?>
+    <p><?= e($m['code'].' · '.$m['name'].' · '.trim_zeros($m['per_carton']).' '.$m['uom']) ?></p>
+  <?php endforeach; ?>
+  <?php if ($packaging): ?>
+    <form method="post" class="inline-form" action="<?= e(url('/items/'.$item['id'].'/packaging')) ?>">
+      <?= App\Core\Csrf::field() ?>
+      <label>Packaging material<select name="material" required>
+        <option value="">Choose a material</option>
+        <?php foreach ($packaging as $m): ?><option value="<?= e($m['id']) ?>"><?= e($m['code'].' · '.$m['name'].' ('.$m['uom'].')') ?></option><?php endforeach; ?>
+      </select></label>
+      <div><?= field('per_carton','Quantity per carton','',['type'=>'number','min'=>0,'step'=>'0.001','required'=>true,'hint'=>'Enter zero to remove a material.']) ?></div>
+      <button class="btn btn-primary">Save packaging</button>
+    </form>
+  <?php elseif (can('Items','update')): ?><a href="<?= e(url('/items/new?category=PACKAGING')) ?>">Create a packaging item</a><?php endif; ?>
 </section>
 <?php endif; ?>
 

@@ -74,7 +74,9 @@ final class OrderController extends Controller
     {
         $fileId = $this->idParam('file');
         if (!$fileId) {
-            $this->render('orders/form', $this->formData(null, ['approval_method' => 'WHATSAPP'], [], ['title' => 'New order']));
+            $manual = ($_GET['po'] ?? '') === '1' && can('SalesOrders','update');
+            $this->render('orders/form', $this->formData(null, ['approval_method' => $manual ? 'DOCUMENT' : 'WHATSAPP'], [],
+                ['title' => $manual ? 'Enter customer PO' : 'New order', 'manual' => $manual]));
             return;
         }
         $doc = $this->document($fileId);
@@ -104,30 +106,39 @@ final class OrderController extends Controller
     {
         [$row, $lines] = $this->readForm();
         $doc = $this->str('file_id') ? $this->document($this->str('file_id')) : null;
-        $this->saving(function () use ($row, $lines, $doc) {
+        $manual = !$doc && $this->str('manual_po') === '1';
+        $this->saving(function () use ($row, $lines, $doc, $manual) {
             $customer = $this->customer($row['customer_id']);
             $items = $this->itemLines($lines);
-            if ($doc) {
-                if ($doc['order_id']) {
+            if ($doc || $manual) {
+                if (!empty($doc['order_id'])) {
                     redirect('/orders/' . $doc['order_id']);
                 }
-                if (!$this->str('verified') || !$row['reference'] || !$this->dt('po_date')) {
+                if ($doc && !$this->str('verified')) {
                     throw new AppError('Verify the document and supply its reference and date.');
                 }
-                $items = ['po'=>['file'=>$doc['id'],'number'=>$row['reference'],'date'=>$row['po_date']], 'lines'=>$items];
+                if ($row['reference'] === '' || !$this->dt('po_date')) {
+                    throw new AppError('Enter the customer PO number and date.');
+                }
+                $source = $doc ? ['file'=>$doc['id']] : ['source'=>'manual'];
+                $items = ['po'=>$source + ['number'=>$row['reference'],'date'=>$row['po_date']], 'lines'=>$items];
             }
             $id = (string) Db::callOut('sp_sales_order_create', [
                 $this->uid(), $customer['id'], $customer['name'], $customer['gstin'], $this->deliveryDate($row), $row['approval_method'],
                 $row['notes'] ?: null, json_encode($items),
             ])[0];
-            Flash::success($doc ? 'PO submitted for owner approval.' : 'Draft saved. Record a quotation or submit the customer PO for approval.');
+            Flash::success(($doc || $manual) ? 'PO submitted for owner approval.' : 'Draft saved. Record a quotation or submit the customer PO for approval.');
             redirect('/orders/' . $id);
-        }, 'orders/form', $this->formData(null, $row, $lines, ['title' => 'New order', 'doc'=>$doc]));
+        }, 'orders/form', fn() => $this->formData(null, $row, $lines, [
+            'title' => $manual ? 'Enter customer PO' : 'New order', 'doc'=>$doc, 'manual'=>$manual,
+        ]));
     }
 
     public function show(array $p): void
     {
-        $sets = Db::call('sp_order_detail', [$this->uid(), $p['id']]);
+        $page = $this->pageNumber();
+        $historyPage = $this->pageNumber('history');
+        $sets = Db::call('sp_order_detail_page', [$this->uid(), $p['id'], ($page-1)*100]);
         $order = $this->must($sets[0][0] ?? null);
         $material = $sets[2] ?? [];
         // what is already on order, so a shortage can say "covered by a purchase order" (the hard gate is unchanged)
@@ -137,7 +148,7 @@ final class OrderController extends Controller
                 $incoming[$i['item_id']] = $i;
             }
         }
-        $journey = Db::call('sp_order_journey', [$this->uid(), $p['id']]);
+        $journey = Db::call('sp_order_journey_page', [$this->uid(), $p['id'], ($historyPage-1)*100]);
         $pendingFile = can('SalesOrders', 'update') && in_array($order['status'], self::OPEN, true)
             ? $this->idParam('file') : '';
         $fileId = $pendingFile ?: $journey[0][0]['file_id'];
@@ -156,7 +167,7 @@ final class OrderController extends Controller
             'quoteWarnings' => $doc && $source ? PoReader::compare($doc['data'], $source[0], $quotedLines) : [],
             'doc' => $doc,
             'pendingFile' => $pendingFile,
-            'events' => $journey[1],
+            'events' => $journey[1], 'page'=>$page, 'historyPage'=>$historyPage,
             'incoming'     => $incoming,
             'projection'   => Db::row('sp_order_projection', [$this->uid(), $p['id']]),
             'title'        => $order['order_number'],

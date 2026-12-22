@@ -73,7 +73,7 @@ $revisionField = '<input type="hidden" name="revision" value="' . (int)$quote['r
         <input type="hidden" name="file_id" value="<?= e($doc['id'] ?? '') ?>">
         <div class="grid-2">
           <div><?= field('reference','Customer PO number',$doc['data']['number'] ?? '',['required'=>true,'maxlength'=>100]) ?></div>
-          <div><?= field('po_date','PO date',$doc['data']['date'] ?? '',['type'=>'date','required'=>true]) ?></div>
+          <div><?= field('po_date','PO date',$doc['data']['date'] ?? '',['type'=>'date','max'=>date('Y-m-d'),'required'=>true]) ?></div>
         </div>
         <label><input type="checkbox" name="verified" value="1" required> I verified the customer, products, quantities, rates, terms and delivery against this version.</label>
         <div class="form-actions"><button class="btn btn-primary">Submit PO for owner approval</button></div>

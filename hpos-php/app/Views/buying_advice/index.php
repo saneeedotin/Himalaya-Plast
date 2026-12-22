@@ -38,12 +38,13 @@ $canCreate = can('PurchaseOrders', 'create'); ?>
       <tbody>
       <?php foreach ($rows as $r): [$label, $kind] = $status[$r['status']]; $can = $canCreate && $r['status'] !== 'OK' && !$r['draft_po']; ?>
         <tr>
-          <?php if ($canCreate): ?><td><?php if ($can): ?><input type="checkbox" name="item[]" value="<?= e($r['item_id']) ?>"<?= $r['status'] === 'ORDER_NOW' ? ' checked' : '' ?> aria-label="Order <?= e($r['name']) ?>"><?php endif; ?></td><?php endif; ?>
+          <?php if ($canCreate): ?><td><?php if ($can): ?><input type="checkbox" name="item[]" value="<?= e($r['item_id']) ?>"<?= $r['status'] === 'ORDER_NOW' && (!$r['history_days'] || $r['history_days']>=7) ? ' checked' : '' ?> aria-label="Order <?= e($r['name']) ?>"><?php endif; ?></td><?php endif; ?>
           <td><a href="<?= e(url('/items/' . $r['item_id'])) ?>"><?= e($r['code']) ?></a> <span class="muted"><?= e($r['name']) ?></span></td>
           <td><?= pill($label, $kind) ?><?php if ($r['draft_po']): ?> <span class="muted">on draft <?= e($r['draft_po']) ?></span><?php endif; ?></td>
           <td class="num"><?= e(fmt_num($r['physical_stock'], 0)) ?> <?= e($r['uom']) ?></td>
           <td class="num"><?= (float) $r['incoming_qty'] > 0 ? e(fmt_num($r['incoming_qty'], 0)) : '-' ?></td>
-          <td class="num"><?= (float) $r['daily_use'] > 0 ? e(fmt_num($r['daily_use'], 1)) : '-' ?></td>
+          <td class="num"><?= (float) $r['daily_use'] > 0 ? e(trim_zeros(fmt_num($r['daily_use'], 3))) : '-' ?>
+            <?php if ($r['history_days'] && $r['history_days']<7): ?><small>Less than 7 days of history. Check quantity.</small><?php endif; ?></td>
           <td class="num"><?= $r['days_left'] !== null ? e(trim_zeros($r['days_left'])) : '-' ?></td>
           <td class="num"><?= $r['lead_time_days'] !== null ? (int) $r['lead_time_days'] . ' d' : '7 d <span class="muted">(assumed)</span>' ?></td>
           <td class="num">
@@ -58,4 +59,4 @@ $canCreate = can('PurchaseOrders', 'create'); ?>
 </section>
 <?php endforeach; ?>
 <?php if (!$groups): ?><div class="card"><p class="muted"><?= $show === 'all' ? 'No raw material or packaging items yet.' : 'Nothing needs ordering right now.' ?> HPOS looks at what each material has used per day over the last 30 days, what is in stock and on order, and how long the supplier takes.</p></div><?php endif; ?>
-<p class="muted">Advice is a suggestion. Set a lead time, a smallest order quantity and a preferred supplier on each material's page to sharpen it. Days of cover to keep are set in Settings (cover days). Ticked lines become one draft purchase order; nothing is sent to the supplier.</p>
+<p class="muted">Usage is averaged over the days since first consumption in the last 30 days, with a minimum of 7 days. Review quantities before ordering. Set a lead time, a smallest order quantity and a preferred supplier on each material's page to sharpen it. Days of cover to keep are set in Settings (cover days). Ticked lines become one draft purchase order; nothing is sent to the supplier.</p>

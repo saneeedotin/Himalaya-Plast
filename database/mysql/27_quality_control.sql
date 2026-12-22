@@ -71,13 +71,13 @@ DROP PROCEDURE IF EXISTS sp_qc_batch $$
 CREATE PROCEDURE sp_qc_batch(IN p_actor CHAR(36),IN p_number VARCHAR(80))
 BEGIN
   CALL sp_require_permission(p_actor,'QC','read');
-  SELECT * FROM v_qc_batches WHERE batch_number=p_number;
+  SELECT q.*,i.colour FROM v_qc_batches q JOIN items i ON i.id=q.item_id WHERE q.batch_number=p_number;
   SELECT j.job_card_id,j.workstation_code,j.die_code,j.good_qty,j.status FROM v_job_card_live j
     JOIN work_orders w ON w.id=j.work_order_id WHERE w.fg_batch_number=p_number AND j.good_qty>0 ORDER BY j.started_at DESC;
   SELECT c.serial,c.printed_ref,c.job_id,c.metres,c.weight_kg FROM production_cartons c JOIN batches b ON b.id=c.batch_id
     WHERE b.batch_number=p_number AND c.void_at IS NULL ORDER BY c.serial;
-  SELECT f.code,f.label,f.kind,f.unit,f.choices,f.bad_values,s.min_value,s.max_value,s.target
-    FROM qc_fields f JOIN batches b ON b.batch_number=p_number
+  SELECT f.code,f.label,f.kind,f.unit,fn_qc_choices(f.code,f.label,f.choices,i.colour) AS choices,f.bad_values,s.min_value,s.max_value,s.target
+    FROM qc_fields f JOIN batches b ON b.batch_number=p_number JOIN items i ON i.id=b.item_id
     LEFT JOIN qc_specs s ON s.item_id=b.item_id AND s.parameter=f.code AND f.has_limits=1
     WHERE f.is_active=1 ORDER BY f.sort_no,f.code;
   SELECT q.id,q.report_number,q.status,q.inspector_name,q.inspected_at,q.rework_notes,q.batch_output_qty,
@@ -225,9 +225,9 @@ BEGIN
             WHEN kind='CHOICE' THEN IF(FIND_IN_SET(raw_value,REPLACE(bad_values,';',','))>0,1,0)
             ELSE 0 END AS bad
         FROM (
-          SELECT f.code,f.label,f.unit,f.kind,f.choices,f.bad_values,s.min_value AS lo,s.max_value AS hi,
+          SELECT f.code,f.label,f.unit,f.kind,fn_qc_choices(f.code,f.label,f.choices,i.colour) AS choices,f.bad_values,s.min_value AS lo,s.max_value AS hi,
             NULLIF(TRIM(JSON_UNQUOTE(JSON_EXTRACT(p_readings,CONCAT('$."',f.code,'"')))),'') AS raw_value
-          FROM qc_fields f LEFT JOIN qc_specs s ON s.parameter=f.code AND s.item_id=v_item AND f.has_limits=1
+          FROM qc_fields f JOIN items i ON i.id=v_item LEFT JOIN qc_specs s ON s.parameter=f.code AND s.item_id=v_item AND f.has_limits=1
           WHERE f.is_active=1
         ) v
       ) checked;

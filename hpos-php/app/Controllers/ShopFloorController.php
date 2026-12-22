@@ -55,7 +55,8 @@ final class ShopFloorController extends Controller
         $query = mb_substr(trim((string)($_GET['q'] ?? '')),0,100);
         $this->render('shop_floor/cartons', [
             'title' => 'Production cartons', 'query' => $query,
-            'rows' => Db::rows('sp_production_cartons', [$this->uid(), $query]),
+            'page' => $this->pageNumber(),
+            'rows' => Db::rows('sp_production_cartons_page', [$this->uid(), $query, ($this->pageNumber()-1)*100]),
         ]);
     }
 
@@ -71,7 +72,9 @@ final class ShopFloorController extends Controller
 
     private function showRun(string $id, bool $store): void
     {
-        $sets = Db::call('sp_run_detail', [$this->uid(), $id, (int)$store]);
+        $serial = $store ? null : mb_substr(trim((string)($_GET['carton'] ?? '')),0,60);
+        $page = $serial ? 1 : $this->pageNumber();
+        $sets = Db::call('sp_run_detail_page', [$this->uid(), $id, (int)$store, ($page-1)*100, $serial ?: null]);
         $job = $this->must($sets[0][0] ?? null);
         $lots = $held = [];
         foreach ($sets[2] ?? [] as $lot) $lots[$lot['item_id']][] = $lot;
@@ -79,8 +82,35 @@ final class ShopFloorController extends Controller
         $this->render('shop_floor/run', [
             'title' => ($store ? 'Issue material' : 'Production') . ' · ' . $job['work_order_number'],
             'job' => $job, 'store' => $store, 'needs' => $sets[1] ?? [], 'lots' => $lots, 'held' => $held,
+            'issuePlan' => $this->issuePlan($sets[1] ?? [], $lots),
+            'page'=>$page, 'serial'=>$serial, 'previousBox'=>$sets[7][0] ?? null,
             'moves' => $sets[4] ?? [], 'boxes' => $sets[5] ?? [], 'entries' => $sets[6] ?? [],
         ]);
+    }
+
+    /** Propose remaining quantities from the oldest receipt lots, then unbatched stock. */
+    private function issuePlan(array $needs, array $lots): array
+    {
+        $plan = [];
+        foreach ($needs as $need) {
+            $item = $need['item_id'];
+            $left = round((float)$need['to_issue'], 3);
+            if ($left <= 0) continue;
+            if ($left > (float)$need['in_store']) return [];
+            $version = (int)$need['moves'];
+            foreach ($lots[$item] ?? [] as $lot) {
+                $take = min($left, (float)$lot['remaining']);
+                $plan[] = [
+                    'item' => $item, 'batch' => $lot['batch_id'], 'version' => $version++,
+                    'qty' => number_format($take, 3, '.', ''),
+                    'code' => $need['code'], 'unit' => $need['uom'], 'lot' => $lot['batch_number'],
+                ];
+                $left = round($left - $take, 3);
+                if ($left <= 0) break;
+            }
+            if ($left > 0) return [];
+        }
+        return $plan;
     }
 
     private function quantity(string $key, bool $zero = false): string
@@ -101,6 +131,13 @@ final class ShopFloorController extends Controller
     public function transfer(array $p): void
     {
         $kind = $this->str('kind');
+        if ($kind === 'ISSUE_ALL') {
+            $plan = $this->str('plan');
+            if (!is_array(json_decode($plan, true))) throw new AppError('Reload the job to review the material issue.');
+            Db::call('sp_run_transfers', [$this->uid(), $p['id'], $kind, $plan]);
+            Flash::success('All remaining materials issued to the job.');
+            redirect($this->backTo('/machine-stock'));
+        }
         $batch = $this->str('batch');
         if ($batch === '') throw new AppError('Select a material lot.');
         Db::call('sp_run_transfer', [$this->uid(), $p['id'], $kind, $this->str('item'),

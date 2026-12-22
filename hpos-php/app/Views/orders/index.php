@@ -2,6 +2,7 @@
 <div class="page-head">
   <h1>Sales orders</h1>
   <?php if (can('SalesOrders', 'create')): ?><div class="head-actions"><a class="btn" href="<?= e(url('/orders/new')) ?>">New order</a>
+    <?php if (can('SalesOrders','update')): ?><a class="btn" href="<?= e(url('/orders/new?po=1')) ?>">Enter customer PO</a><?php endif; ?>
     <a class="btn btn-primary" href="<?= e(url('/customer-pos/new')) ?>">Upload customer PO</a></div><?php endif; ?>
 </div>
 <nav class="tabs" aria-label="Status">

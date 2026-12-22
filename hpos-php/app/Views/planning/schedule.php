@@ -52,11 +52,11 @@ $editable = can('WorkOrders','create') && ($plan['status']==='PO_APPROVED' || ca
   </form>
 </section>
 <h2 id="coverage">Material availability</h2>
-<p class="muted">Available stock excludes reservations. Earlier plans use stock first, ordered by priority and delivery. Incoming and draft quantities reduce what to buy.</p>
+<p class="muted">Unreserved stock is shared across approved POs. Earlier plans use it first, ordered by priority and delivery. Incoming and draft quantities reduce what to buy.</p>
 <?php if ($plan['missing']): ?><p class="alert alert-error">Materials exclude products without a recipe. Complete the missing recipes before release.</p><?php endif; ?>
 <?php if ($materials): ?>
 <div class="card flush"><table class="table">
-  <thead><tr><th>Material</th><th class="num">Needed</th><th class="num">Available</th><th class="num">Earlier plans</th><th class="num">Short now</th><th class="num">Incoming</th><th class="num">Draft POs</th><th class="num">To buy</th></tr></thead>
+  <thead><tr><th>Material</th><th class="num">Needed</th><th class="num">Unreserved</th><th class="num">Earlier plans</th><th class="num">Short now</th><th class="num">Incoming</th><th class="num">Draft POs</th><th class="num">To buy</th></tr></thead>
   <tbody><?php foreach ($materials as $m): ?>
     <tr><td><?= e($m['rm_code']) ?> · <?= e($m['rm_name']) ?><br><small><?= e($m['rm_uom']) ?></small></td>
       <?php foreach (['required_qty','available_stock','ahead','short_qty','incoming_qty','draft_qty','buy_qty'] as $col): ?>

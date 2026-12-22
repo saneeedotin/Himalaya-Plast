@@ -4,8 +4,9 @@ $path='/packing/'.$id;
 $num=static fn($v)=>trim_zeros(fmt_num($v,3));
 $sum=static fn($key)=>array_sum(array_column($lines,$key));
 $editable=can('Dispatch','create') && !$order['draft_id'] && in_array($order['status'],['APPROVED','CONFIRMED','IN_PRODUCTION','READY_TO_DISPATCH','DISPATCH_PREP'],true);
-$short=(bool)array_filter($lines,static fn($l)=>(float)$l['remaining_m']>0);
-$left=round($sum('loose_m')+$sum('kept_m'),3);
+$unchecked=array_sum(array_column($batches,'unchecked_m'));
+$short=$unchecked>0 || (bool)array_filter($lines,static fn($l)=>(float)$l['remaining_m']>0);
+$left=round($unchecked+$sum('loose_m')+$sum('kept_m'),3);
 $csrf=App\Core\Csrf::field();
 ?>
 <div class="page-head">
@@ -47,7 +48,7 @@ $csrf=App\Core\Csrf::field();
     <?php if ((float)$n['leftover_m']): ?>
       <p><strong><?= $num($n['leftover_m']) ?> m retained</strong> · <?= e($n['storage_note']) ?></p>
       <?php foreach (json_decode($n['balances'],true) as $b): ?>
-        <p class="hint"><?= e($b['batch']) ?> · <?= $num($b['loose']) ?> m loose · <?= $num($b['kept']) ?> m set aside</p>
+        <p class="hint"><?= e($b['batch']) ?> · <?= $num($b['loose']) ?> m loose · <?= $num($b['kept']) ?> m set aside · <?= $num($b['unchecked'] ?? 0) ?> m unchecked</p>
       <?php endforeach; ?>
     <?php endif; ?>
   <?php endif; ?>
@@ -91,13 +92,14 @@ $csrf=App\Core\Csrf::field();
   <?php else: ?><p>No cartons available. Record cartons on the production run first.</p><?php endif; ?>
 </section>
 <?php endif; ?>
+<div id="register"><?= register_pages($path,$page,$cartons,'#register') ?></div>
 <?php if ($cartons): ?>
 <h2>Carton register</h2>
 <div class="card flush">
 <table class="table">
   <thead><tr><th>Serial / printed</th><th>Batch</th><th class="num">Length (m)</th><th class="num">Weight (kg)</th><th>Check</th><th>Verified by</th><th>Dispatch / action</th></tr></thead>
   <tbody>
-  <?php foreach ($cartons as $c): ?>
+  <?php foreach (array_slice($cartons,0,100) as $c): ?>
     <tr data-pc="<?= e($c['serial']) ?>" data-printed="<?= e($c['printed_ref']) ?>"
         data-length="<?= e($c['metres']) ?>" data-kg="<?= e($c['weight_kg']) ?>" data-checked="<?= e($c['disposition']) ?>">
       <td><?= e($c['serial']) ?><br><small><?= e($c['printed_ref']) ?></small></td><td><?= e($c['batch_number']) ?></td>
@@ -107,6 +109,14 @@ $csrf=App\Core\Csrf::field();
       <td><?= e($c['checker']) ?><br><small><?= e(fmt_dt($c['checked_at'])) ?></small></td>
       <td><?php if ($c['label_id']): ?><a href="<?= e(url('/dispatch/'.$c['delivery_note_id'])) ?>"><?= e($c['carton_code']) ?></a>
         <?php elseif ($editable && $c['disposition']): ?>
+          <form method="post" action="<?= e(url($path.'/check')) ?>">
+            <?= $csrf ?><input type="hidden" name="serial" value="<?= e($c['serial']) ?>">
+            <?php if ($c['disposition']==='PACK'): ?>
+              <button class="btn" name="action" value="DEFER">Ship later</button>
+            <?php else: ?>
+              <button class="btn" name="action" value="INCLUDE">Ship now</button>
+            <?php endif; ?>
+          </form>
           <details><summary>Reopen</summary>
             <form method="post" action="<?= e(url($path.'/check')) ?>">
               <?= $csrf ?><input type="hidden" name="serial" value="<?= e($c['serial']) ?>">
@@ -126,13 +136,16 @@ $csrf=App\Core\Csrf::field();
 <section class="card">
   <h2>Confirm packing</h2>
   <p><?= (int)$sum('ready_count') ?> cartons · <?= $num($sum('ready_m')) ?> m · <?= $num($sum('ready_kg')) ?> kg</p>
-  <?php if ($sum('unchecked')): ?><p>Verify or set aside all remaining cartons first.</p>
-  <?php elseif (array_filter($batches,static fn($b)=>$b['ready_count'] && $b['verdict']!=='PASS')): ?><p>QC must release all selected batches before packing.</p>
+  <p>Use Ship later in the register to leave verified cartons for the next delivery. Count only the cartons shipping now.</p>
+  <?php if (array_filter($batches,static fn($b)=>$b['ready_count'] && $b['verdict']!=='PASS')): ?><p>QC must release all selected batches before packing.</p>
   <?php elseif ($short && !$order['is_owner']): ?><p>The order is short. Only the assigned owner can approve a split shipment.</p>
   <?php else: ?>
     <form method="post" action="<?= e(url($path.'/finish')) ?>" data-confirm="Create a delivery note and lock these verified cartons?">
       <?= $csrf ?>
-      <?= field('count','Physical count of cartons to ship',$input['count'] ?? '',['type'=>'number','min'=>1,'required'=>true]) ?>
+      <?php if ($unchecked>0): ?>
+        <label><input type="checkbox" name="partial" value="1" required> Ship only verified cartons. Leave <?= (int)$sum('unchecked') ?> unchecked cartons (<?= $num($unchecked) ?> m) in stores.</label>
+      <?php endif; ?>
+      <?= field('count','Physical count of cartons to ship',$input['count'] ?? '',['type'=>'number','min'=>1,'max'=>(int)$sum('ready_count'),'required'=>true]) ?>
       <?php if ($left>0): ?><?= field('storage','Storage location for '.$num($left).' m remaining',$input['storage'] ?? '',['maxlength'=>240,'required'=>true]) ?><?php endif; ?>
       <?php if ($short): ?><?= field('split','Owner approval reason for shipping a partial order',$input['split'] ?? '',['maxlength'=>240,'required'=>true]) ?><?php endif; ?>
       <p class="hint">One delivery note and one barcode per verified carton. Stock leaves when the cartons are loaded.</p>

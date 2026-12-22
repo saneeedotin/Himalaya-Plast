@@ -34,6 +34,7 @@ final class AuthController
             return;
         }
 
+        unset($_SESSION['flash'], $_SESSION['receipts']);
         session_regenerate_id(true);
         redirect(Auth::takeNext());
     }
@@ -41,6 +42,7 @@ final class AuthController
     public function logout(): void
     {
         Auth::logout();
+        unset($_SESSION['flash'], $_SESSION['receipts']);
         session_regenerate_id(true);
         Flash::success('You have been signed out.');
         redirect('/login');

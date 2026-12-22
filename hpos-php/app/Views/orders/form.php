@@ -1,5 +1,6 @@
 <?php /** @var ?array $order @var array $row @var list<array> $lines @var array<string,string> $customers @var array<string,string> $items @var ?string $error */
 $isNew = $order === null;
+$submitPo = !empty($doc) || !empty($manual);
 $line = static function (array $l, array $items): string {
     return '<div class="order-line">'
         . '<div>' . select_field('item_id[]', 'Item', $l['item_id'], $items, ['blank' => 'Choose...']) . '</div>'
@@ -8,7 +9,12 @@ $line = static function (array $l, array $items): string {
         . '<button class="btn btn-quiet" type="button" data-remove-row aria-label="Remove line">Remove</button>'
         . '</div>';
 }; ?>
-<h1><?= $isNew ? (empty($doc) ? 'New order' : 'Review customer PO') : 'Edit ' . e($order['order_number']) ?></h1>
+<div class="page-head">
+  <h1><?= $isNew ? (!empty($doc) ? 'Review customer PO' : e($title)) : 'Edit ' . e($order['order_number']) ?></h1>
+  <?php if ($isNew && empty($doc) && can('SalesOrders','update')): ?>
+    <a class="btn" href="<?= e(url($submitPo ? '/orders/new' : '/orders/new?po=1')) ?>"><?= $submitPo ? 'New draft instead' : 'Enter customer PO' ?></a>
+  <?php endif; ?>
+</div>
 <?php if (!empty($quotes)): ?>
   <section class="card">
     <h2>Was this PO based on a quotation?</h2>
@@ -23,13 +29,17 @@ $line = static function (array $l, array $items): string {
   <?php if (!empty($error)): ?><div class="alert alert-error" role="alert"><?= e($error) ?></div><?php endif; ?>
   <form method="post" action="<?= e(url($isNew ? '/orders' : '/orders/' . $order['id'])) ?>">
     <?= App\Core\Csrf::field() ?>
-    <?php if (!empty($doc)): ?>
-      <input type="hidden" name="file_id" value="<?= e($doc['id']) ?>">
+    <?php if ($submitPo): ?>
+      <?php if (!empty($doc)): ?>
+        <input type="hidden" name="file_id" value="<?= e($doc['id']) ?>">
+      <?php else: ?>
+        <input type="hidden" name="manual_po" value="1">
+      <?php endif; ?>
       <div class="grid-2">
-        <div><?= field('reference', 'Customer PO number', $row['reference'], ['required'=>true,'maxlength'=>100]) ?></div>
-        <div><?= field('po_date', 'PO date', $row['po_date'], ['type'=>'date','required'=>true]) ?></div>
+        <div><?= field('reference', 'Customer PO number', $row['reference'] ?? '', ['required'=>true,'maxlength'=>100]) ?></div>
+        <div><?= field('po_date', 'PO date', $row['po_date'] ?? '', ['type'=>'date','max'=>date('Y-m-d'),'required'=>true]) ?></div>
       </div>
-      <p class="muted">Check the customer, product codes and delivery date. Choose any unmatched items manually.</p>
+      <?php if (!empty($doc)): ?><p class="muted">Check the customer, product codes and delivery date. Choose any unmatched items manually.</p><?php endif; ?>
     <?php endif; ?>
     <div class="grid-2">
       <div><?= select_field('customer_id', 'Customer', $row['customer_id'] ?? '', $customers, ['blank' => 'Choose...', 'required' => true, 'empty' => ['/customers/new', 'Add a customer']]) ?></div>
@@ -49,7 +59,7 @@ $line = static function (array $l, array $items): string {
       <label><input type="checkbox" name="verified" value="1" required> I checked the original, resolved any discrepancies and verified the delivery commitment.</label>
     <?php endif; ?>
     <div class="form-actions">
-      <button class="btn btn-primary" type="submit"><?= empty($doc) ? 'Save order' : 'Submit PO for approval' ?></button>
+      <button class="btn btn-primary" type="submit"><?= $submitPo ? 'Submit PO for approval' : 'Save order' ?></button>
       <a class="btn" href="<?= e(url($isNew ? '/orders' : '/orders/' . $order['id'])) ?>">Cancel</a>
     </div>
   </form>

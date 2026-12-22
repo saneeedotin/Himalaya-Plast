@@ -20,6 +20,11 @@ abstract class Controller
         View::render($template, $data);
     }
 
+    protected function pageNumber(string $key='page'): int
+    {
+        return min(1000000, max(1, (int)($_GET[$key] ?? 1)));
+    }
+
     /** Trimmed POST value, '' when missing. */
     protected function str(string $key): string
     {
@@ -80,7 +85,7 @@ abstract class Controller
      * Run $save (which redirects on success). On a user-facing error, show the form again
      * with the message and the values the user typed.
      */
-    protected function saving(callable $save, string $template, array $data): void
+    protected function saving(callable $save, string $template, array|callable $data): void
     {
         try {
             $save();
@@ -89,7 +94,7 @@ abstract class Controller
                 throw $e;
             }
             http_response_code(422);
-            $this->render($template, $data + ['error' => $e->getMessage()]);
+            $this->render($template, (is_array($data) ? $data : $data()) + ['error' => $e->getMessage()]);
         }
     }
 

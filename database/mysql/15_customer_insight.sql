@@ -134,6 +134,7 @@ CREATE PROCEDURE sp_customer_lead_save(
 BEGIN
   DECLARE v_old VARCHAR(20); DECLARE v_conv CHAR(36);
   CALL sp_require_permission(p_actor, 'Customers', IF(NULLIF(p_id, '') IS NULL, 'create', 'update'));
+  CALL sp_check_party_phone(p_phone);
   IF IFNULL(TRIM(p_company), '') = '' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'The company name is required'; END IF;
   IF p_status NOT IN ('NEW', 'CONTACTED', 'QUOTED', 'WON', 'LOST') THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Choose a status'; END IF;
   IF NULLIF(p_id, '') IS NULL THEN

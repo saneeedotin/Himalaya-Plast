@@ -1,6 +1,6 @@
 # HPOS customer PO intake and production release
 
-The operating sequence for an uploaded PO is **Review → Submit → Owner decision → Production plan → Material check → Release**. Production and later stages use existing records. An upload has no effect on stock or financial entries.
+The operating sequence for an uploaded PO is **Review → Submit → Owner decision → Production plan → Material check → Release**. Production and later stages use existing records. An upload has no effect on stock or financial entries. With the [factory trial upgrade](FLOOR-FEEDBACK.md), owner approval deducts recipe demand from available stock. Release replaces that demand with reservations.
 
 ## Database rollout
 
@@ -27,7 +27,7 @@ Deploy the matching PHP, JS and CSS together. Existing confirmed orders keep the
 
 ## Stage 6 · Production
 
-1. Stores opens **Machine stock → Issue against a released job**. Verify the actual machine, lot and quantity. Each ingredient can use several lots. Issue or return only the amount physically transferred. Stock remains on hand until consumption. General machine issues and jobs without a saved line schedule use the earlier stock process.
+1. Stores opens **Machine stock → Issue against a released job**. Verify the actual machine, lot and quantity. Confirm all proposed lots together or select them individually. Each ingredient can use several lots. Issue or return only the amount physically transferred. Stock remains on hand until consumption. General machine issues and jobs without a saved line schedule use the earlier stock process.
 2. From **Shop floor → Production & cartons**, check the die, material and first five setup steps. A supervisor starts the job. Complete the trial, first quality check and startup before recording good output. Use the shop floor to report downtime.
 3. Enter incremental metres each hour. HPOS applies the released recipe including its scrap allowance and consumes issued lots in first-issued order. Log actual scrap separately in kg. The job accepts up to its planned metres. A supervisor can complete it when the target is reached.
 4. Record each provisional carton with actual length and weight. Enter the printed serial when present. HPOS assigns a separate PC serial. A supervisor can void an error with a reason and record a replacement. Search **Production cartons** by either serial, batch, product or order. Check unboxed metres before packing. Dispatch still uses its own labels and QC checks.

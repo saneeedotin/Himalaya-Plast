@@ -339,6 +339,7 @@ $crud('/leads', new LeadController(), 'Suppliers');
 $crud('/items', $itemsC = new ItemController(), 'Items');
 $r->post('/items/{id}/specs', [$itemsC, 'saveSpecs'], ['perm' => ['Items', 'update']]);
 $r->post('/items/{id}/buying', [$itemsC, 'saveBuying'], ['perm' => ['Items', 'update']]);
+$r->post('/items/{id}/packaging', [$itemsC, 'savePackaging'], ['perm' => ['Items', 'update']]);
 $advice = new BuyingAdviceController();
 $r->get('/buying-advice', [$advice, 'index'], ['perm' => ['PurchaseOrders', 'read']]);
 $r->post('/buying-advice/po', [$advice, 'createPo'], ['perm' => ['PurchaseOrders', 'create']]);

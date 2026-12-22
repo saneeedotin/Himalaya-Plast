@@ -63,7 +63,10 @@ final class ItemController extends Controller
                 }
             }
         }
-        $this->render('items/show', ['title' => $item['name'], 'item' => $item, 'boms' => $sets[1] ?? [], 'ledger' => $sets[2] ?? [], 'specs' => $specs, 'specFields' => $specFields, 'suppliers' => $suppliers]);
+        $this->render('items/show', ['title' => $item['name'], 'item' => $item, 'materials' => $sets[3] ?? [],
+            'packaging' => $item['category']==='FINISHED_GOODS' && can('Items','update')
+                ? Db::rows('sp_item_list', [$this->uid(),'PACKAGING']) : [],
+            'boms' => $sets[1] ?? [], 'ledger' => $sets[2] ?? [], 'specs' => $specs, 'specFields' => $specFields, 'suppliers' => $suppliers]);
     }
 
     /** The measured fields that can have limits (code => name), from the QC sheet setup. @return array<string,string> */
@@ -76,6 +79,17 @@ final class ItemController extends Controller
             }
         }
         return $out;
+    }
+
+    public function savePackaging(array $p): void
+    {
+        $qty = $this->str('per_carton');
+        if (!preg_match('/^[0-9]{1,13}([.][0-9]{1,3})?$/D', $qty)) {
+            throw new AppError('Enter a quantity per carton with up to three decimal places.');
+        }
+        Db::call('sp_carton_material_save', [$this->uid(), $p['id'], $this->str('material'), $qty]);
+        Flash::success('Packaging saved for new cartons.');
+        redirect('/items/' . $p['id'] . '#packaging');
     }
 
     /** Lead time, smallest order and preferred supplier, which the buying advice works from. */

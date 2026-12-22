@@ -48,10 +48,10 @@ final class BuyingAdviceController extends Controller
         $lines = [];
         foreach ($ticked as $id) {
             $q = trim((string) ($qty[$id] ?? ''));
-            if (!is_numeric($q) || (float) $q <= 0) {
-                throw new AppError('Every ticked material needs a quantity above zero.');
+            if (!preg_match('/^\d{1,13}(\.\d{1,3})?$/D', $q) || (float) $q <= 0) {
+                throw new AppError('Every ticked material needs a quantity above zero with up to three decimal places.');
             }
-            $lines[] = ['itemId' => $id, 'qty' => (float) $q];
+            $lines[] = ['itemId' => $id, 'qty' => $q];
         }
         $po = (string) Db::callOut('sp_buying_create_po', [$this->uid(), $supplier ?: null, json_encode($lines)])[0];
         Flash::success('Draft purchase order created. Check the rates and submit it when you are ready.');

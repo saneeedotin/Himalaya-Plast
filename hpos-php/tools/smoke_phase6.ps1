@@ -177,7 +177,7 @@ try {
   $r = Get-Page $op "/search?q=FG$tag"
   Ok 'Operator: searching an item code still finds the item (Items right)' ($r.Content -match "/items/$($ids.fg)")
   # search-as-you-type (JSON behind the header box)
-  foreach ($case in @(@('Customers','/customers'), @('customer','/customers'), @('SUPPLIERS','/suppliers'), @('vendors','/suppliers'), @('clients','/customers'), @('inventory','/stock'), @('quality+control','/quality/machines'))) {
+  foreach ($case in @(@('Customers','/customers'), @('customer','/customers'), @('SUPPLIERS','/suppliers'), @('vendors','/suppliers'), @('clients','/customers'), @('inventory','/stock'), @('items','/items'), @('quality+control','/quality/machines'))) {
     $query, $path = $case
     $j = (Get-Page $s "/search/suggest?q=$query").Content | ConvertFrom-Json
     Ok "suggest: $query opens $path" ($j.groups[0].label -eq 'Pages' -and $j.groups[0].items[0].url -eq $path)

@@ -40,7 +40,7 @@ final class SearchController extends Controller
                 $path = $item['path'];
                 $rank = match (true) {
                     $title === $query, $title === $query . 's' => 0,
-                    str_starts_with($title, $query) => 1,
+                    ($aliases[$path] ?? '') === $query, str_starts_with($title, $query) => 1,
                     str_contains($title, $query) => 2,
                     str_contains($aliases[$path] ?? '', $query) => 3,
                     str_contains(mb_strtolower(str_replace('-', ' ', $section)), $query) => 4,

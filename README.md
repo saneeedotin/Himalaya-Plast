@@ -6,13 +6,13 @@ no framework) in front of a MySQL database that holds every business rule as sto
 
 ```
 hpos-php/      the web app (PHP) and its command-line tools
-database/mysql/  30 SQL files, loaded in order
+database/mysql/  numbered SQL files, loaded in order
 docs/          deploy guide, handover notes, permissions
 ```
 
 See [Order journey setup](docs/ORDER-JOURNEY-SETUP.md) for existing database upgrades, owner assignment, enquiry and quotation history, and local PO document reading.
 
-See [Factory trial fixes and retest guide](docs/FLOOR-FEEDBACK.md) for the database upgrade, packaging setup and partial dispatch checks.
+See [Factory operations and accounting rollout](docs/FACTORY-OPERATIONS.md) for the current upgrade, configuration, staging checks and browser tests.
 
 ## Quick start (about five minutes)
 

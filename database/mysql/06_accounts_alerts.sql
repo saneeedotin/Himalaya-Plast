@@ -34,7 +34,7 @@ BEGIN
     FROM sales_invoice_items WHERE sales_invoice_id = p_id;
 
   IF v_lines > 0 AND EXISTS (SELECT 1 FROM sales_invoices WHERE id=p_id AND status='DRAFT') THEN
-    SELECT c.gstin, si.status INTO v_gstin, v_status
+    SELECT COALESCE((SELECT place_state FROM customer_terms WHERE customer_id=c.id),c.gstin), si.status INTO v_gstin, v_status
       FROM sales_invoices si JOIN customers c ON c.id = si.customer_id WHERE si.id = p_id;
     SELECT setting_value INTO v_state FROM system_settings WHERE setting_key = 'company_state_code';
     SET v_inter = (v_gstin IS NOT NULL AND v_gstin <> '' AND LEFT(v_gstin, 2) <> IFNULL(v_state, '24'));
@@ -49,6 +49,8 @@ BEGIN
 
   SELECT COALESCE(SUM(amount),0) INTO v_paid FROM payment_entries
    WHERE sales_invoice_id = p_id AND status = 'SUBMITTED';
+  SET v_paid=v_paid+(SELECT COALESCE(SUM(amount),0) FROM advance_allocations
+    WHERE sales_invoice_id=p_id AND reversed_at IS NULL);
   -- posted credit notes against this invoice also reduce what is owed
   SELECT COALESCE(SUM(total_amount),0) INTO v_credited FROM credit_notes WHERE sales_invoice_id = p_id AND status = 'POSTED';
   SET v_paid = v_paid + v_credited;
@@ -94,6 +96,8 @@ BEGIN
 
   SELECT COALESCE(SUM(amount),0) INTO v_paid FROM payment_entries
    WHERE purchase_invoice_id = p_id AND status = 'SUBMITTED';
+  SET v_paid=v_paid+(SELECT COALESCE(SUM(amount),0) FROM advance_allocations
+    WHERE purchase_invoice_id=p_id AND reversed_at IS NULL);
   -- posted credit notes against this invoice also reduce what is owed
   SELECT COALESCE(SUM(total_amount),0) INTO v_credited FROM credit_notes WHERE purchase_invoice_id = p_id AND status = 'POSTED';
   SET v_paid = v_paid + v_credited;
@@ -134,10 +138,22 @@ BEGIN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'A customer is required (link the order to a customer first)';
   END IF;
 
-  SELECT CAST(setting_value AS SIGNED) INTO v_days FROM system_settings WHERE setting_key = 'default_credit_days';
+  SET v_days=fn_credit_days(v_customer);
   SELECT CAST(setting_value AS DECIMAL(5,2)) INTO v_rate FROM system_settings WHERE setting_key = 'default_tax_rate';
 
   START TRANSACTION;
+    IF p_delivery_note_id IS NOT NULL AND p_delivery_note_id<>'' THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Issue the shipment invoice from its delivery note.';
+    END IF;
+    IF v_so IS NOT NULL THEN
+      SELECT customer_id INTO v_customer FROM sales_orders WHERE id=v_so FOR UPDATE;
+      IF v_customer IS NULL OR (NULLIF(p_customer_id,'') IS NOT NULL AND p_customer_id<>v_customer)
+        OR EXISTS(SELECT 1 FROM sales_invoices WHERE sales_order_id=v_so AND status<>'CANCELLED')
+        OR EXISTS(SELECT 1 FROM delivery_notes WHERE sales_order_id=v_so AND status<>'DRAFT')
+           AND EXISTS(SELECT 1 FROM system_settings WHERE setting_key='company_gstin' AND setting_value<>'') THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Check order customer and existing invoices. Bill shipments from the delivery note.';
+      END IF;
+    END IF;
     CALL sp_next_doc_no('INV', v_no);
     SET p_out_id = UUID();
     INSERT INTO sales_invoices (id, invoice_number, sales_order_id, delivery_note_id, customer_id,
@@ -209,6 +225,7 @@ BEGIN
        SET status = 'UNPAID', outstanding = total_amount,
            irn = NULLIF(p_irn,''), eway_bill_number = NULLIF(p_eway,'')
      WHERE id = p_id;
+    CALL sp_apply_advances(p_id);
     CALL sp_audit(p_actor, 'SALES_INVOICE_SUBMITTED', NULL, JSON_OBJECT('invoiceId', p_id));
   COMMIT;
 END $$
@@ -241,6 +258,7 @@ BEGIN
   IF EXISTS (SELECT 1 FROM credit_notes WHERE sales_invoice_id=p_id AND status='POSTED') THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Cancel the posted credit note first';
   END IF;
+  CALL sp_return_advances(NULL,p_id,NULL);
   UPDATE sales_invoices SET status='CANCELLED', outstanding=0 WHERE id=p_id;
   CALL sp_audit(p_actor, 'SALES_INVOICE_CANCELLED', NULL, JSON_OBJECT('invoiceId', p_id));
   COMMIT;
@@ -256,48 +274,13 @@ CREATE PROCEDURE sp_purchase_invoice_create(
   IN p_actor CHAR(36), IN p_supplier_id CHAR(36), IN p_invoice_date DATETIME, IN p_due_date DATETIME,
   IN p_total_amount DECIMAL(16,2), IN p_items JSON, OUT p_out_id CHAR(36))
 BEGIN
-  DECLARE v_expected INT DEFAULT IFNULL(JSON_LENGTH(p_items), 0);
-  DECLARE v_no VARCHAR(60);
-  DECLARE v_days INT DEFAULT 30;
-  DECLARE v_date DATETIME(3) DEFAULT IFNULL(p_invoice_date, NOW(3));
-  DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
-
-  CALL sp_require_permission(p_actor, 'Accounts', 'create');
-  IF v_expected = 0 AND (p_total_amount IS NULL OR p_total_amount <= 0) THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Enter line items or a total amount';
-  END IF;
-  SELECT CAST(setting_value AS SIGNED) INTO v_days FROM system_settings WHERE setting_key = 'default_credit_days';
-
-  START TRANSACTION;
-    CALL sp_next_doc_no('PI', v_no);
-    SET p_out_id = UUID();
-    INSERT INTO purchase_invoices (id, invoice_number, supplier_id, invoice_date, due_date, status,
-                                   subtotal_amount, total_amount, outstanding)
-    VALUES (p_out_id, v_no, p_supplier_id, v_date,
-            IFNULL(p_due_date, v_date + INTERVAL IFNULL(v_days,30) DAY), 'DRAFT',
-            IF(v_expected = 0, p_total_amount, 0), IF(v_expected = 0, p_total_amount, 0),
-            IF(v_expected = 0, p_total_amount, 0));
-
-    IF v_expected > 0 THEN
-      INSERT INTO purchase_invoice_items (purchase_invoice_id, item_id, qty, rate, tax_rate)
-      SELECT p_out_id, i.id, jt.qty, jt.rate, IFNULL(jt.tax_rate, 18.00)
-        FROM JSON_TABLE(p_items, '$[*]' COLUMNS (
-               item_id  CHAR(36)      PATH '$.itemId',
-               qty      DECIMAL(16,3) PATH '$.qty',
-               rate     DECIMAL(16,2) PATH '$.rate',
-               tax_rate DECIMAL(5,2)  PATH '$.taxRate')) jt
-        JOIN items i ON i.id = (jt.item_id COLLATE utf8mb4_unicode_ci);
-      IF ROW_COUNT() <> v_expected THEN
-        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'One or more invoice items were not found';
-      END IF;
-      CALL sp_recalc_purchase_invoice(p_out_id);
-    END IF;
-  COMMIT;
+  CALL sp_bill_save(p_actor,p_supplier_id,p_invoice_date,p_due_date,p_total_amount,p_items,NULL,NULL,p_out_id);
 END $$
 
 DROP PROCEDURE IF EXISTS sp_purchase_invoice_submit $$
 CREATE PROCEDURE sp_purchase_invoice_submit(IN p_actor CHAR(36), IN p_id CHAR(36))
 BEGIN
+  DECLARE v_supplier CHAR(36);
   DECLARE v_status VARCHAR(20);
   DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
   CALL sp_require_permission(p_actor, 'Accounts', 'update');
@@ -306,7 +289,12 @@ BEGIN
     IF v_status IS NULL OR v_status <> 'DRAFT' THEN
       SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Invalid invoice or already submitted';
     END IF;
+    SELECT supplier_id INTO v_supplier FROM purchase_invoices WHERE id=p_id FOR UPDATE;
+    IF EXISTS (SELECT 1 FROM purchase_invoices WHERE id=p_id AND total_amount<=0) THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='A supplier bill needs a positive total.';
+    END IF;
     UPDATE purchase_invoices SET status = 'UNPAID', outstanding = total_amount WHERE id = p_id;
+    CALL sp_match_advances(v_supplier,FALSE,NULL,NULL,p_actor);
     CALL sp_audit(p_actor, 'PURCHASE_INVOICE_SUBMITTED', NULL, JSON_OBJECT('invoiceId', p_id));
   COMMIT;
 END $$
@@ -328,6 +316,7 @@ BEGIN
   IF EXISTS (SELECT 1 FROM credit_notes WHERE purchase_invoice_id=p_id AND status='POSTED') THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Cancel the posted credit note first';
   END IF;
+  CALL sp_return_advances(NULL,NULL,p_id);
   UPDATE purchase_invoices SET status='CANCELLED', outstanding=0 WHERE id=p_id;
   CALL sp_audit(p_actor, 'PURCHASE_INVOICE_CANCELLED', NULL, JSON_OBJECT('invoiceId', p_id));
   COMMIT;
@@ -400,6 +389,7 @@ END $$
 DROP PROCEDURE IF EXISTS sp_payment_submit $$
 CREATE PROCEDURE sp_payment_submit(IN p_actor CHAR(36), IN p_id CHAR(36))
 BEGIN
+  DECLARE v_customer CHAR(36); DECLARE v_supplier CHAR(36);
   DECLARE v_status VARCHAR(20);
   DECLARE v_amount DECIMAL(16,2);
   DECLARE v_si CHAR(36);
@@ -437,6 +427,11 @@ BEGIN
     UPDATE payment_entries SET status = 'SUBMITTED' WHERE id = p_id;
     IF v_si IS NOT NULL THEN CALL sp_recalc_sales_invoice(v_si); END IF;
     IF v_pi IS NOT NULL THEN CALL sp_recalc_purchase_invoice(v_pi); END IF;
+    IF v_si IS NULL AND v_pi IS NULL THEN
+      SELECT customer_id,supplier_id INTO v_customer,v_supplier FROM payment_entries WHERE id=p_id;
+      INSERT INTO payment_advances(payment_id,remaining) VALUES(p_id,v_amount);
+      CALL sp_match_advances(COALESCE(v_customer,v_supplier),v_customer IS NOT NULL,NULL,NULL,p_actor);
+    END IF;
     CALL sp_audit(p_actor, 'PAYMENT_SUBMITTED', NULL, JSON_OBJECT('paymentId', p_id, 'amount', v_amount));
   COMMIT;
 END $$
@@ -452,6 +447,7 @@ BEGIN
     SELECT sales_invoice_id, purchase_invoice_id INTO v_si, v_pi FROM payment_entries WHERE id = p_id FOR UPDATE;
     IF v_si IS NOT NULL THEN SELECT id INTO v_si FROM sales_invoices WHERE id=v_si FOR UPDATE; END IF;
     IF v_pi IS NOT NULL THEN SELECT id INTO v_pi FROM purchase_invoices WHERE id=v_pi FOR UPDATE; END IF;
+    CALL sp_return_advances(p_id,NULL,NULL);
     UPDATE payment_entries SET status = 'CANCELLED' WHERE id = p_id AND status <> 'CANCELLED';
     IF v_si IS NOT NULL THEN CALL sp_recalc_sales_invoice(v_si); END IF;
     IF v_pi IS NOT NULL THEN CALL sp_recalc_purchase_invoice(v_pi); END IF;

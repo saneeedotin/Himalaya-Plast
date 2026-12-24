@@ -24,7 +24,7 @@ $kinds = App\Controllers\CreditNoteController::KINDS; ?>
       <td><a href="<?= e(url('/credit-notes/' . $n['id'])) ?>"><?= e($n['note_number']) ?></a> <span class="muted"><?= e($kinds[$n['kind']][0]) ?></span></td>
       <td><?= e($n['party_name']) ?></td>
       <td><?= e($n['invoice_number'] ?: '-') ?></td>
-      <td><?= e(substr((string) $n['note_date'], 0, 10)) ?></td>
+      <td><?= e(fmt_date($n['note_date'])) ?></td>
       <td><?= e($n['reason']) ?></td>
       <td><?= status_pill($n['status']) ?></td>
       <td class="num"><?= e(fmt_num($n['total_amount'])) ?></td>

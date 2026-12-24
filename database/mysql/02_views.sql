@@ -190,7 +190,7 @@ SELECT
   ws.id AS workstation_id, ws.code, ws.name,
   COUNT(dl.id)                                   AS stops,
   COALESCE(SUM(dl.duration_mins), 0)             AS downtime_mins,
-  SUM(dl.end_time IS NULL)                       AS open_stops
+  (SELECT COUNT(*) FROM downtime_logs os WHERE os.workstation_id=ws.id AND os.end_time IS NULL) AS open_stops
 FROM workstations ws
 LEFT JOIN downtime_logs dl ON dl.workstation_id = ws.id AND dl.start_time >= (NOW(3) - INTERVAL 30 DAY)
 GROUP BY ws.id, ws.code, ws.name;
@@ -244,14 +244,15 @@ FROM customers c;
 CREATE OR REPLACE VIEW v_kpi_dashboard AS
 SELECT
   (SELECT COUNT(*) FROM sales_orders WHERE status NOT IN ('DISPATCHED','COMPLETED','CANCELLED','DRAFT')) AS open_orders,
-  (SELECT COUNT(*) FROM sales_orders WHERE status = 'IN_PRODUCTION')                                    AS orders_in_production,
+  (SELECT COUNT(*) FROM v_order_summary WHERE status = 'IN_PRODUCTION'
+      AND (planned_qty=0 OR produced_qty<planned_qty))                                    AS orders_in_production,
   (SELECT COUNT(*) FROM sales_orders WHERE delivery_date < NOW(3)
       AND status NOT IN ('DISPATCHED','COMPLETED','CANCELLED'))                                         AS overdue_orders,
   (SELECT COALESCE(SUM(total_amount),0) FROM sales_orders
       WHERE status NOT IN ('DRAFT','CANCELLED') AND transaction_date >= DATE_FORMAT(CURDATE(), '%Y-%m-01')) AS sales_this_month,
   (SELECT COUNT(*) FROM v_inventory_status WHERE reorder_alert = 1)                                     AS low_stock_items,
-  (SELECT COUNT(*) FROM workstations WHERE status = 'RUNNING')                                          AS machines_running,
-  (SELECT COUNT(*) FROM workstations WHERE status = 'MAINTENANCE')                                      AS machines_down,
+  (SELECT COUNT(*) FROM workstations WHERE status = 'RUNNING' AND NOT EXISTS(SELECT 1 FROM downtime_logs dl WHERE dl.workstation_id=workstations.id AND dl.end_time IS NULL))                                          AS machines_running,
+  (SELECT COUNT(*) FROM workstations WHERE status = 'MAINTENANCE' OR EXISTS(SELECT 1 FROM downtime_logs dl WHERE dl.workstation_id=workstations.id AND dl.end_time IS NULL))                                      AS machines_down,
   (SELECT COALESCE(SUM(quantity),0) FROM stock_ledger_entries
       WHERE movement_type = 'PRODUCTION_OUTPUT' AND DATE(created_at) = CURDATE())                       AS meters_today,
   (SELECT COUNT(*) FROM quality_inspections WHERE status = 'PENDING')                                   AS qc_pending,
@@ -262,21 +263,25 @@ SELECT
 -- -----------------------------------------------------------------------------
 -- Accounting exports (the PHP layer only has to format these rows as CSV / XML)
 -- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS shipment_invoices (
+  invoice_id CHAR(36) PRIMARY KEY,
+  seller VARCHAR(255), seller_gstin VARCHAR(15), seller_address VARCHAR(255),
+  buyer VARCHAR(190), buyer_gstin VARCHAR(15), buyer_address VARCHAR(255), place_state VARCHAR(2),
+  FOREIGN KEY(invoice_id) REFERENCES sales_invoices(id)
+) ENGINE=InnoDB;
+
 CREATE OR REPLACE VIEW v_export_bookkeeper_sales AS
-SELECT
-  so.id AS sales_order_id,
-  'SALES_INVOICE'                                                AS voucher_type,
-  CONCAT('HP-INV-', REGEXP_REPLACE(so.order_number, '^(SAL-ORD-|SO-)', '')) AS voucher_no,
-  DATE(COALESCE(so.transaction_date, so.created_at))             AS voucher_date,
-  so.order_number,
-  REPLACE(so.customer_name, ',', ' ')                            AS party_name,
-  COALESCE(NULLIF(so.customer_gstin, ''), c.gstin, 'Unregistered') AS gstin,
-  i.code AS item_code, REPLACE(i.name, ',', ' ') AS item_name, i.hsn_code,
-  soi.qty, i.uom, soi.rate, soi.amount
-FROM sales_orders so
-JOIN sales_order_items soi ON soi.sales_order_id = so.id
-JOIN items i ON i.id = soi.item_id
-LEFT JOIN customers c ON c.id = so.customer_id;
+SELECT so.id AS sales_order_id,'SALES_INVOICE' AS voucher_type,
+  si.invoice_number AS voucher_no, DATE(si.invoice_date) AS voucher_date, so.order_number,
+  COALESCE(snap.buyer,c.name) AS party_name,
+  COALESCE(NULLIF(IF(snap.invoice_id IS NULL,c.gstin,snap.buyer_gstin),''),'Unregistered') AS gstin,
+  i.code AS item_code,i.name AS item_name,i.hsn_code,
+  l.qty,i.uom,l.rate,l.amount,l.tax_rate,l.tax_amount,l.total_amount
+FROM sales_invoices si JOIN sales_orders so ON so.id=si.sales_order_id
+JOIN sales_invoice_items l ON l.sales_invoice_id=si.id
+JOIN items i ON i.id=l.item_id JOIN customers c ON c.id=si.customer_id
+LEFT JOIN shipment_invoices snap ON snap.invoice_id=si.id
+WHERE si.status IN ('UNPAID','PARTIAL','PAID');
 
 -- Raw material actually consumed per sales order (from the ledger, not from reservations)
 CREATE OR REPLACE VIEW v_export_bookkeeper_consumption AS
@@ -298,12 +303,11 @@ GROUP BY so.id, so.order_number, wo.work_order_number, DATE(l.created_at),
          i.code, i.name, i.category, i.uom, i.standard_cost;
 
 CREATE OR REPLACE VIEW v_export_tally_sales AS
-SELECT
-  so.id AS sales_order_id, dn.id AS delivery_note_id,
-  CONCAT('HP-INV-', REGEXP_REPLACE(so.order_number, '^(SAL-ORD-|SO-)', '')) AS voucher_no,
-  so.order_number, so.customer_name AS party_name, so.total_amount,
-  i.name AS stock_item_name, i.uom, soi.qty, soi.rate, soi.amount
-FROM sales_orders so
-JOIN sales_order_items soi ON soi.sales_order_id = so.id
-JOIN items i ON i.id = soi.item_id
-LEFT JOIN delivery_notes dn ON dn.sales_order_id = so.id;
+SELECT so.id AS sales_order_id,si.delivery_note_id,si.invoice_number AS voucher_no,DATE(si.invoice_date) AS voucher_date,
+  so.order_number,COALESCE(snap.buyer,c.name) AS party_name,si.total_amount,si.cgst_amount,si.sgst_amount,si.igst_amount,
+  i.name AS stock_item_name,i.uom,l.qty,l.rate,l.amount
+FROM sales_invoices si JOIN sales_orders so ON so.id=si.sales_order_id
+JOIN sales_invoice_items l ON l.sales_invoice_id=si.id
+JOIN items i ON i.id=l.item_id JOIN customers c ON c.id=si.customer_id
+LEFT JOIN shipment_invoices snap ON snap.invoice_id=si.id
+WHERE si.status IN ('UNPAID','PARTIAL','PAID');

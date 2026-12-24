@@ -347,6 +347,70 @@ foreach (['Operator' => $opU, 'Sales' => $salesU] as $who => $u) {
     refuses("$who cannot write a credit note", fn () => Db::callOut('sp_credit_note_save', [$u, null, 'SALES', $custA, null, $today, null, json_encode([['description' => 'x', 'qty' => 1, 'rate' => 1, 'taxRate' => 0]])]), 'Forbidden');
 }
 refuses('an unknown actor is refused', fn () => Db::rows('sp_gl_trial_balance', [null, null]), 'Forbidden');
+echo "\n== Advances, due dates and reconciliation\n";
+$advParty = Db::callOut('sp_customer_save_terms',[$admin,null,"Advances $tag",null,null,null,45,50000,'Mumbai','27'])[0];
+$terms = Db::row('sp_customer_get',[$admin,$advParty]);
+check('customer terms and billing address saved', (int)$terms['credit_days']===45 && money($terms['credit_limit'])===50000.0
+    && $terms['billing_address']==='Mumbai' && $terms['place_state']==='27');
+$deposit = function($amt) use ($acctU,$advParty) {
+    $p=Db::callOut('sp_payment_create',[$acctU,'CUSTOMER',$advParty,'BANK_TRANSFER',null,$amt,null,null,null])[0];
+    Db::call('sp_payment_submit',[$acctU,$p]);
+    return $p;
+};
+$sale = function($amt) use ($acctU,$advParty,$fg) {
+    $id=Db::callOut('sp_sales_invoice_create',[$acctU,$advParty,null,null,null,null])[0];
+    Db::call('sp_sales_invoice_set_items',[$acctU,$id,json_encode([['itemId'=>$fg,'qty'=>1,'rate'=>$amt,'taxRate'=>18]])]);
+    Db::call('sp_sales_invoice_submit',[$acctU,$id,null,null]);
+    return $id;
+};
+$advance=$deposit(20000);
+check('advance stays out of debtors',bal('1200',$advParty)===0.0 && bal('HP-CADV',$advParty)===-20000.0);
+$first=$sale(10000);
+$second=$sale(20000);
+$due = fn($id)=>money(one('SELECT outstanding FROM sales_invoices WHERE id=?',[$id]));
+check('first invoice fully covered, second partially covered',$due($first)===0.0 && $due($second)===15400.0);
+check('invoice terms and explicit supply state', (int)one('SELECT DATEDIFF(due_date,invoice_date) FROM sales_invoices WHERE id=?',[$second])===45
+    && money(one('SELECT igst_amount FROM sales_invoices WHERE id=?',[$second]))===3600.0);
+check('invoice shows the applied share of the advance', money(Db::call('sp_sales_invoice_get',[$acctU,$first])[2][0]['amount'])===11800.0);
+check('advance and debtors now reconcile',bal('1200',$advParty)===15400.0 && bal('HP-CADV',$advParty)===0.0);
+Db::call('sp_payment_cancel',[$acctU,$advance]);
+check('cancelling the payment reopens both invoices',$due($first)===11800.0 && $due($second)===23600.0 && bal('1200',$advParty)===35400.0);
+$manual=$deposit(30000);
+check('several open bills need a human decision',bal('HP-CADV',$advParty)===-30000.0);
+refuses('advance cannot cross customers',fn()=>Db::call('sp_advance_apply',[$acctU,$manual,$invA]),'open invoice');
+Db::call('sp_advance_apply',[$acctU,$manual,$second]);
+check('manual application stops at balance',bal('HP-CADV',$advParty)===-6400.0 && $due($second)===0.0);
+Db::call('sp_sales_invoice_cancel',[$acctU,$second]);
+check('cancelled invoice returns advance to liability',bal('HP-CADV',$advParty)===-30000.0 && bal('1200',$advParty)===11800.0);
+Db::call('sp_payment_cancel',[$acctU,$manual]);
+$recent=$deposit(1000);
+check('sole open invoice receives new funds',$due($first)===10800.0 && bal('HP-CADV',$advParty)===0.0);
+
+echo "\n== Goods receipt to supplier bill\n";
+$vendor=Db::callOut('sp_supplier_save',[$admin,null,"Linked bill $tag",null,null,null,'ACTIVE'])[0];
+$purchase=Db::callOut('sp_po_create',[$admin,$vendor,null,json_encode([['itemId'=>$rm,'qty'=>20,'rate'=>50]])])[0];
+Db::call('sp_po_set_status',[$admin,$purchase,'SUBMITTED']);
+$line=Db::row('sp_receipt_balance',[$admin,$purchase])['id'];
+$receipt=Db::callOut('sp_grn_record',[$admin,$purchase,null,json_encode(['previous'=>0,
+    'lines'=>[['id'=>$line,'accepted'=>10,'rejected'=>2]],'photos'=>[['mime'=>'image/png','data'=>base64_encode('test fixture')]]])])[0];
+$unbilled=fn()=>Db::call('sp_bill_receipts',[$acctU,$receipt])[1];
+check('only accepted quantity is billable',money($unbilled()[0]['qty'])===10.0);
+$token=bin2hex(random_bytes(16));
+$billFrom=fn($qty,$key)=>Db::callOut('sp_bill_save',[$acctU,$vendor,null,null,null,
+    json_encode([['itemId'=>$rm,'qty'=>$qty,'rate'=>50,'taxRate'=>18]]),$receipt,$key])[0];
+$linked=$billFrom(8,$token);
+check('retry returns the saved bill', $linked===$billFrom(8,$token) && money($unbilled()[0]['qty'])===2.0);
+refuses('a stale request cannot post the wrong quantities',fn()=>$billFrom(7,$token),'already saved');
+refuses('cannot bill unreceived units twice',fn()=>$billFrom(3,null),'remaining accepted');
+$linkedRow=Db::row('sp_purchase_invoice_get',[$acctU,$linked]);
+check('supplier bill has both receipt and PO links',$linkedRow['po_id']===$purchase && $linkedRow['receipt_id']===$receipt);
+$prepaid=Db::callOut('sp_payment_create',[$acctU,'SUPPLIER',$vendor,'BANK_TRANSFER',null,100,null,null,null])[0];
+Db::call('sp_payment_submit',[$acctU,$prepaid]);
+check('supplier deposit is an asset, not negative payables',bal('HP-SADV',$vendor)===100.0 && bal('2000',$vendor)===0.0);
+Db::call('sp_purchase_invoice_submit',[$acctU,$linked]);
+check('supplier deposit reduces posted bill once',bal('HP-SADV',$vendor)===0.0 && bal('2000',$vendor)===-372.0);
+Db::call('sp_purchase_invoice_cancel',[$acctU,$linked]);
+check('supplier bill cancellation releases quantity and restores deposit',money($unbilled()[0]['qty'])===10.0 && bal('HP-SADV',$vendor)===100.0);
 check('the books balance at the very end', allBalanced());
 
 printf("\n%d passed, %d failed\n", $pass, $fail);

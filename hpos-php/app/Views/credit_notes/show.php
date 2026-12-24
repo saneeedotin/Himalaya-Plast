@@ -25,7 +25,7 @@ $invoicePath = $n['kind'] === 'SALES' ? '/invoices/' . $n['sales_invoice_id'] : 
     <div><dt><?= $n['kind'] === 'SALES' ? 'Customer' : 'Supplier' ?></dt><dd><a href="<?= e(url(($n['kind'] === 'SALES' ? '/customers/' . $n['customer_id'] : '/suppliers/' . $n['supplier_id']))) ?>"><?= e($n['party_name']) ?></a></dd></div>
     <div><dt>GSTIN</dt><dd><?= e($n['party_gstin'] ?: 'Unregistered') ?></dd></div>
     <div><dt>Against</dt><dd><?php if ($n['invoice_number']): ?><a href="<?= e(url($invoicePath)) ?>"><?= e($n['invoice_number']) ?></a><?php else: ?>-<?php endif; ?></dd></div>
-    <div><dt>Date</dt><dd><?= e(substr((string) $n['note_date'], 0, 10)) ?></dd></div>
+    <div><dt>Date</dt><dd><?= e(fmt_date($n['note_date'])) ?></dd></div>
     <div><dt>Reason</dt><dd><?= e($n['reason'] ?: '-') ?></dd></div>
   </dl>
 </section>

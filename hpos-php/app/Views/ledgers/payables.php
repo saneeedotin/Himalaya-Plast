@@ -2,6 +2,7 @@
 $total = array_sum(array_map(static fn (array $r): float => (float) $r['outstanding'], $rows)); ?>
 <div class="page-head">
   <h1>Payables</h1>
+  <?php if ($rows): ?><a class="btn" href="?format=csv">Download CSV</a><?php endif; ?>
   <a class="btn" href="<?= e(url('/purchase-invoices')) ?>">Purchase invoices</a>
 </div>
 <section class="card"><dl class="facts"><div><dt>Total you owe</dt><dd><strong><?= e(fmt_num($total)) ?></strong></dd></div></dl></section>
@@ -13,7 +14,7 @@ $total = array_sum(array_map(static fn (array $r): float => (float) $r['outstand
     <tr>
       <td><a href="<?= e(url('/purchase-invoices/' . $r['id'])) ?>"><?= e($r['invoice_number']) ?></a></td>
       <td><?= e($r['supplier_name']) ?></td>
-      <td><?= e(substr((string) $r['due_date'], 0, 10)) ?></td>
+      <td><?= e(fmt_date($r['due_date'])) ?></td>
       <td class="num"><?= (int) $r['days_overdue'] > 0 ? pill((string) (int) $r['days_overdue'], 'fail') : '0' ?></td>
       <td class="num"><?= e(fmt_num($r['total_amount'])) ?></td>
       <td class="num"><?= e(fmt_num($r['outstanding'])) ?></td>

@@ -192,6 +192,9 @@ BEGIN
   DECLARE v_qty DECIMAL(16,3);
   DECLARE v_batch_qty DECIMAL(16,3);
   DECLARE v_inspected_at DATETIME(3);
+  DECLARE v_prev CHAR(36);
+  DECLARE v_before VARCHAR(20);
+  DECLARE v_capa JSON;
   DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
 
   CALL sp_require_permission(p_actor, 'QC', 'create');
@@ -216,6 +219,22 @@ BEGIN
     IF EXISTS(SELECT 1 FROM batches WHERE id=v_batch AND source='EXTRUSION') THEN
       SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Use the production inspection form for this batch.';
     END IF;
+    SELECT id,status INTO v_prev,v_before FROM quality_inspections
+      WHERE batch_number=p_batch_number AND status<>'DRAFT' ORDER BY inspected_at DESC,report_number DESC LIMIT 1;
+    IF p_status='PASS' AND v_before IN ('PENDING','REWORK','REJECT') THEN
+      SET v_capa=JSON_EXTRACT(p_qc_data,'$._capa');
+      CALL sp_qc_release_check(p_actor,p_rework_notes,v_capa);
+    END IF;
+    SET p_qc_data=JSON_REMOVE(p_qc_data,'$._capa');
+    IF p_status IN ('PENDING','PASS') AND (COALESCE(p_sample_size,0)<1 OR COALESCE(JSON_TYPE(p_qc_data),'')<>'OBJECT'
+       OR NOT EXISTS(SELECT 1 FROM JSON_TABLE(JSON_KEYS(p_qc_data),'$[*]' COLUMNS (k VARCHAR(100) PATH '$')) keys_found
+          WHERE TRIM(k)<>'' AND JSON_TYPE(JSON_EXTRACT(p_qc_data,CONCAT('$.',JSON_QUOTE(k)))) IN ('STRING','INTEGER','DOUBLE','DECIMAL')
+          AND TRIM(JSON_UNQUOTE(JSON_EXTRACT(p_qc_data,CONCAT('$.',JSON_QUOTE(k)))))<>'')) THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Record at least one measurement and a positive sample size.';
+    END IF;
+    IF p_status='PENDING' AND COALESCE(TRIM(p_rework_notes),'')='' THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Explain the reason for the hold.';
+    END IF;
     -- Keep inspection order aligned with the batch lock when submissions overlap.
     SELECT GREATEST(NOW(3), COALESCE(MAX(inspected_at) + INTERVAL 1000 MICROSECOND, NOW(3)))
       INTO v_inspected_at FROM quality_inspections WHERE batch_number = p_batch_number;
@@ -228,6 +247,9 @@ BEGIN
       (p_out_id, v_no, NULLIF(p_job_card_id,''), p_batch_number, p_status, IFNULL(p_sample_size,5),
        v_inspector, p_actor, v_inspected_at, NULLIF(p_rework_notes,''), p_qc_data, v_batch_qty);
 
+    IF v_capa IS NOT NULL THEN
+      INSERT INTO qc_capa VALUES(p_out_id,v_prev,TRIM(v_capa->>'$.corrective'),TRIM(v_capa->>'$.preventive'));
+    END IF;
     IF p_status = 'SCRAP' THEN
       IF v_batch IS NOT NULL THEN
         IF EXISTS (SELECT 1 FROM stock_ledger_entries
@@ -378,6 +400,9 @@ BEGIN
       IF v_count IS NULL OR v_count < 1 OR v_count > 2000 OR v_qty IS NULL OR v_qty <= 0 THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Carton count (1-2000) and quantity must be positive';
       END IF;
+      IF v_qty>COALESCE((SELECT cs.max_m FROM batches b JOIN carton_standards cs ON cs.product_id=b.item_id WHERE b.id=v_batch),900) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Length exceeds the carton size for this product.';
+      END IF;
       CALL sp_dispatch_check_batch(p_sales_order_id, v_batch, v_qty * v_count, 1);
       SET v_i = 0;
       WHILE v_i < v_count DO
@@ -445,7 +470,10 @@ BEGIN
     IF v_batch IS NULL THEN
       SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'No QC-passed batch has enough unpacked stock for this carton';
     END IF;
-    CALL sp_dispatch_check_batch(p_order_id, v_batch, p_quantity, 1);
+    IF p_quantity>COALESCE((SELECT cs.max_m FROM batches b JOIN carton_standards cs ON cs.product_id=b.item_id WHERE b.id=v_batch),900) THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Length exceeds the carton size for this product.';
+      END IF;
+      CALL sp_dispatch_check_batch(p_order_id, v_batch, p_quantity, 1);
 
     IF p_carton_code IS NULL OR p_carton_code = '' THEN
       CALL sp_next_doc_no('CTN', v_code);
@@ -533,9 +561,10 @@ BEGIN
       FROM carton_labels WHERE delivery_note_id = v_dn;
     SET v_complete = (v_total > 0 AND v_total = v_scanned_cnt);
 
-    IF v_complete = 1 THEN
+    IF v_complete = 1 AND v_scanned=0 THEN
       UPDATE delivery_notes SET status = 'DISPATCHED', dispatched_at = IFNULL(dispatched_at, NOW(3))
        WHERE id = v_dn AND status <> 'DISPATCHED';
+      CALL sp_bill_shipment(p_actor,v_dn);
       IF NOT EXISTS (SELECT 1 FROM delivery_notes WHERE sales_order_id = v_so AND status = 'DRAFT')
         AND NOT EXISTS (
           SELECT 1 FROM sales_order_items soi WHERE soi.sales_order_id = v_so

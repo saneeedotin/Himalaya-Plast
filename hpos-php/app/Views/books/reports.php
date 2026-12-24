@@ -1,5 +1,10 @@
 <?php
 $cards = [
+    ['Factory', array_values(array_filter([
+        can('Production') ? ['Production', 'Good metres and scrap by machine, job and operator.', '/reports/production', 'cpu'] : null,
+        can('QC') ? ['Quality control', 'Batch decisions, samples and actions.', '/reports/quality', 'shield-check'] : null,
+        can('Dispatch') ? ['Dispatch', 'Shipments, cartons and proof of delivery.', '/reports/dispatch', 'truck'] : null,
+    ]))],
     ['Statements', [
         ['Trial balance', 'Every account\'s balance; debits equal credits.', '/books/reports/trial-balance', 'scale'],
         ['Profit and loss', 'Sales, cost of goods, overheads and net profit for a period.', '/books/reports/profit-loss', 'bar-chart'],
@@ -22,7 +27,7 @@ $cards = [
     ]],
 ]; ?>
 <div class="page-head"><h1>Reports</h1><a class="btn" href="<?= e(url('/books')) ?>">Books</a></div>
-<?php foreach ($cards as [$heading, $items]): ?>
+<?php foreach ($cards as [$heading, $items]): if (!$items) continue; ?>
 <h2><?= e($heading) ?></h2>
 <div class="shortcuts">
   <?php foreach ($items as [$label, $sub, $path, $ico]): ?>

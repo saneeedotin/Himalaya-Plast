@@ -25,21 +25,42 @@ CREATE TABLE IF NOT EXISTS collection_current (
  FOREIGN KEY(entry_id) REFERENCES collection_history(id), UNIQUE(fiscal_year,invoice_no)
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS training_orders (
+  order_id CHAR(36) PRIMARY KEY, actor CHAR(36) NOT NULL, reason VARCHAR(255) NOT NULL,
+  flagged_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY(order_id) REFERENCES sales_orders(id) ON DELETE CASCADE,
+  FOREIGN KEY(actor) REFERENCES users(id)
+) ENGINE=InnoDB;
+
 CREATE OR REPLACE VIEW v_collection_orders AS
 SELECT o.id,o.order_number,o.customer_name,c.gstin,p.po_number,o.total_amount,
  (SELECT GROUP_CONCAT(n.dn_number) FROM delivery_notes n WHERE n.sales_order_id=o.id AND n.status IN ('DISPATCHED','DELIVERED')) AS notes
 FROM sales_orders o JOIN customers c ON c.id=o.customer_id
 LEFT JOIN customer_pos p ON p.order_id=o.id
-WHERE o.status IN ('DISPATCHED','COMPLETED') OR EXISTS
- (SELECT 1 FROM delivery_notes dn WHERE dn.sales_order_id=o.id AND dn.status IN ('DISPATCHED','DELIVERED'));
+WHERE NOT EXISTS(SELECT 1 FROM training_orders t WHERE t.order_id=o.id) AND (o.status IN ('DISPATCHED','COMPLETED') OR EXISTS
+ (SELECT 1 FROM delivery_notes dn WHERE dn.sales_order_id=o.id AND dn.status IN ('DISPATCHED','DELIVERED')));
 
 CREATE OR REPLACE VIEW v_collection_queue AS
-SELECT o.*, h.id AS entry_id,h.invoice_no,h.invoice_date,h.due_date,h.total,h.received,h.received_on,
+SELECT o.*, NULL AS note_id,NULL AS invoice_id, h.id AS entry_id,h.invoice_no,h.invoice_date,h.due_date,h.total,h.received,h.received_on,
  h.reference_no,h.total-h.received AS balance,
  CASE WHEN h.id IS NULL THEN 'Missing invoice' WHEN h.received IS NULL THEN 'Unverified'
  WHEN h.received=h.total THEN 'Paid' WHEN h.received=0 THEN 'Unpaid' ELSE 'Part paid' END AS state,
  IF(h.received IS NULL OR h.received<h.total,DATEDIFF(CURDATE(),h.due_date),NULL) AS days_late
-FROM v_collection_orders o LEFT JOIN (collection_current x JOIN collection_history h ON h.id=x.entry_id) ON h.order_id=o.id;
+FROM v_collection_orders o LEFT JOIN (collection_current x JOIN collection_history h ON h.id=x.entry_id) ON h.order_id=o.id
+WHERE NOT EXISTS(SELECT 1 FROM sales_invoices si WHERE si.sales_order_id=o.id AND si.status IN ('UNPAID','PARTIAL','PAID'))
+  AND (h.id IS NOT NULL OR o.notes IS NULL)
+UNION ALL
+SELECT o.*,dn.id,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,'Missing invoice',NULL
+FROM v_collection_orders o JOIN delivery_notes dn ON dn.sales_order_id=o.id AND dn.status IN ('DISPATCHED','DELIVERED')
+WHERE NOT EXISTS(SELECT 1 FROM sales_invoices si WHERE si.sales_order_id=o.id AND si.status IN ('UNPAID','PARTIAL','PAID')
+                  AND (si.delivery_note_id IS NULL OR si.delivery_note_id=dn.id))
+  AND NOT EXISTS(SELECT 1 FROM collection_current x JOIN collection_history h ON x.entry_id=h.id WHERE h.order_id=o.id)
+UNION ALL
+SELECT o.*,si.delivery_note_id,si.id,NULL,si.invoice_number,DATE(si.invoice_date),DATE(si.due_date),si.total_amount,
+ si.total_amount-si.outstanding,NULL,NULL,si.outstanding,
+ CASE si.status WHEN 'PAID' THEN 'Paid' WHEN 'PARTIAL' THEN 'Part paid' ELSE 'Unpaid' END,
+ IF(si.outstanding>0,DATEDIFF(CURDATE(),DATE(si.due_date)),NULL)
+FROM v_collection_orders o JOIN sales_invoices si ON si.sales_order_id=o.id AND si.status IN ('UNPAID','PARTIAL','PAID');
 
 DELIMITER $$
 DROP PROCEDURE IF EXISTS sp_collection_reminders $$
@@ -48,7 +69,7 @@ BEGIN
  CALL sp_require_permission(a,'Accounts','read');
  SELECT COUNT(CASE WHEN days_late>0 THEN 1 END) AS overdue,
         COUNT(CASE WHEN days_late=0 THEN 1 END) AS today_count,
-        COUNT(CASE WHEN entry_id IS NULL THEN 1 END) AS missing_count
+        COUNT(CASE WHEN entry_id IS NULL AND invoice_id IS NULL THEN 1 END) AS missing_count
  FROM v_collection_queue;
 END $$
 
@@ -104,10 +125,15 @@ BEGIN
  OR (paid>0 AND paid_on IS NULL AND COALESCE(TRIM(ref),'')='' AND fid IS NULL)
  OR COALESCE(TRIM(why),'')='' OR cancel NOT IN (0,1) OR (cancel=1 AND prev IS NULL) THEN
    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Check invoice dates, totals and reason. Manual receipts require a date or reference.'; END IF;
+ SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
  START TRANSACTION;
  SELECT user_id INTO locked_id FROM workflow_owner WHERE user_id=a FOR UPDATE;
  IF locked_id IS NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Forbidden: only the owner may confirm collections'; END IF;
+ SELECT id INTO locked_id FROM sales_orders WHERE id=ord FOR UPDATE;
  IF NOT EXISTS(SELECT 1 FROM v_collection_orders WHERE id=ord) THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Select a dispatched order'; END IF;
+ IF EXISTS(SELECT 1 FROM sales_invoices WHERE sales_order_id=ord AND status IN ('UNPAID','PARTIAL','PAID')) THEN
+   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='This order has a posted HPOS invoice. Record its payment in Accounts.';
+ END IF;
  IF fid IS NOT NULL AND NOT EXISTS(SELECT 1 FROM collection_files WHERE id=fid AND actor=a) THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Evidence unavailable'; END IF;
  IF prev IS NOT NULL THEN
    SELECT x.entry_id INTO prior FROM collection_current x JOIN collection_history h ON h.id=x.entry_id
@@ -150,14 +176,17 @@ CREATE PROCEDURE sp_collection_page(IN a CHAR(36),IN tab_name VARCHAR(16),IN ski
 BEGIN
  CALL sp_require_permission(a,'Accounts','read');
  SELECT q.* FROM v_collection_queue q
- WHERE CASE tab_name WHEN 'missing' THEN entry_id IS NULL WHEN 'unknown' THEN state='Unverified'
+ WHERE CASE tab_name WHEN 'missing' THEN entry_id IS NULL AND invoice_id IS NULL WHEN 'unknown' THEN state='Unverified'
  WHEN 'due' THEN days_late=0 WHEN 'late' THEN days_late>0 WHEN 'partial' THEN state='Part paid'
  WHEN 'paid' THEN state='Paid' ELSE TRUE END
- ORDER BY (state='Paid'),days_late DESC,order_number,entry_id LIMIT skip_rows,50;
+ ORDER BY (state='Paid'),days_late DESC,order_number,entry_id,invoice_id,note_id LIMIT skip_rows,50;
  SELECT EXISTS(SELECT 1 FROM workflow_owner WHERE user_id=a) AS is_owner,
- COUNT(*) AS total_rows,COUNT(IF(entry_id IS NULL,1,NULL)) AS missing,COUNT(IF(state='Unverified',1,NULL)) AS unverified,
+ COUNT(*) AS total_rows,COUNT(IF(entry_id IS NULL AND invoice_id IS NULL,1,NULL)) AS missing,COUNT(IF(state='Unverified',1,NULL)) AS unverified,
  COUNT(IF(days_late=0,1,NULL)) AS due,COUNT(IF(days_late>0,1,NULL)) AS late,
  COUNT(IF(state='Part paid',1,NULL)) AS partial_count,COUNT(IF(state='Paid',1,NULL)) AS paid_count,
+ COALESCE(SUM(IF(invoice_id IS NOT NULL,balance,0)),0) AS ledger_open,
+ COALESCE(SUM(IF(invoice_id IS NOT NULL AND days_late>0,balance,0)),0) AS ledger_late,
+ COALESCE(SUM(IF(entry_id IS NOT NULL,balance,0)),0) AS external_open,
  COALESCE(SUM(balance),0) AS outstanding,COALESCE(SUM(IF(days_late>0,balance,0)),0) AS overdue
  FROM v_collection_queue;
  SELECT f.id,f.filename,f.created_at,OCTET_LENGTH(f.content) AS bytes

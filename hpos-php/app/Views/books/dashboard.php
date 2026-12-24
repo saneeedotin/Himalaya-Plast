@@ -18,6 +18,19 @@ $canCreate = can('Accounts', 'create'); ?>
   </div>
 </div>
 
+<?php foreach (['receivables'=>['open_invoices','Customer balances'],'payables'=>['open_bills','Supplier balances']] as $kind=>[$source,$label]):
+    $difference = round((float)$k[$kind] - (float)($k[$source] ?? $k[$kind]),2);
+    if ($difference == 0) continue; ?>
+  <div class="alert alert-error" role="alert">
+    <strong><?= e($label) ?> need review.</strong> Ledger ₹<?= fmt_num($k[$kind]) ?> ·
+    <a href="<?= e(url('/'.$kind)) ?>">Open documents ₹<?= fmt_num($k[$source]) ?></a> ·
+    Difference ₹<?= fmt_num($difference) ?>.
+    <a href="<?= e(url('/books/reports/statement')) ?>">Review opening entries and unallocated payments</a>
+  </div>
+<?php endforeach; ?>
+<?php if (($k['cash'] ?? 0)<0): ?>
+  <div class="alert alert-error">Cash in hand is negative. <a href="<?= e(url('/books/ledger')) ?>">Check cash movements and opening balances</a></div>
+<?php endif; ?>
 <div class="book-tiles">
   <?= $tile('Customers owe you', $k['receivables'] ?? 0, 'Receivables', '/receivables', 'green') ?>
   <?= $tile('You owe suppliers', $k['payables'] ?? 0, 'Payables', '/payables', 'rose') ?>
@@ -70,7 +83,7 @@ $canCreate = can('Accounts', 'create'); ?>
   <?php foreach ($recent as $v): ?>
     <tr>
       <td><a href="<?= e(url('/books/vouchers/' . $v['id'])) ?>"><?= e($v['voucher_number']) ?></a> <?php if ($v['status'] === 'REVERSED'): ?><?= pill('Reversed', 'fail') ?><?php endif; ?></td>
-      <td><?= e(substr((string) $v['voucher_date'], 0, 10)) ?></td>
+      <td><?= e(fmt_date($v['voucher_date'])) ?></td>
       <td><?= e($types[$v['voucher_type']] ?? $v['voucher_type']) ?></td>
       <td><?= e($v['narration']) ?></td>
       <td class="num"><?= e(fmt_num($v['amount'])) ?></td>

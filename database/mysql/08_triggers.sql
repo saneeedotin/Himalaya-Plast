@@ -86,11 +86,21 @@ END $$
 -- -----------------------------------------------------------------------------
 DROP TRIGGER IF EXISTS trg_soi_calc_ins $$
 CREATE TRIGGER trg_soi_calc_ins BEFORE INSERT ON sales_order_items FOR EACH ROW
-  SET NEW.amount = ROUND(NEW.qty * NEW.rate, 2) $$
+BEGIN
+  SET NEW.amount = ROUND(NEW.qty * NEW.rate, 2);
+  IF NEW.rate<=0 OR NEW.amount<=0 THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Enter a positive sales rate and line value.';
+  END IF;
+END $$
 
 DROP TRIGGER IF EXISTS trg_soi_calc_upd $$
 CREATE TRIGGER trg_soi_calc_upd BEFORE UPDATE ON sales_order_items FOR EACH ROW
-  SET NEW.amount = ROUND(NEW.qty * NEW.rate, 2) $$
+BEGIN
+  SET NEW.amount = ROUND(NEW.qty * NEW.rate, 2);
+  IF NEW.rate<=0 OR NEW.amount<=0 THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Enter a positive sales rate and line value.';
+  END IF;
+END $$
 
 DROP TRIGGER IF EXISTS trg_poi_calc_ins $$
 CREATE TRIGGER trg_poi_calc_ins BEFORE INSERT ON purchase_order_items FOR EACH ROW

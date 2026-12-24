@@ -26,7 +26,7 @@ $cls = static fn (array $j): string => $j['status'] === 'COMPLETED' ? 'plan-done
     <div class="queue-order">
       <div><a href="<?= e(url('/orders/' . $q['id'])) ?>"><?= e($q['order_number']) ?></a>
         <small><?= e($q['customer_name']) ?></small></div>
-      <div><b><?= e(trim_zeros($q['qty'])) ?> m</b><small><?= e($q['priority'] ?? 'Set priority') ?></small></div>
+      <div><b><?= e(trim_zeros(fmt_num($q['qty'],3))) ?> m</b><small><?= e($q['priority'] ?? 'Set priority') ?></small></div>
       <div>Due <?= e($q['due']) ?><small><?= $q['finish'] ? 'Finish ' . e($q['finish']) : 'No slot yet' ?> <?= $late ? pill('Late','fail') : '' ?></small></div>
       <div><?= pill($material,$q['missing'] || $q['changed'] || $q['short_count'] ? 'warn' : 'ok') ?></div>
       <div class="row-actions">
@@ -39,19 +39,42 @@ $cls = static fn (array $j): string => $j['status'] === 'COMPLETED' ? 'plan-done
 </section>
 <?php endif; ?>
 <h2>Machine schedule</h2>
+<details class="card">
+  <summary>Factory calendar · Sundays closed · <?= count($holidays) ?> holidays</summary>
+  <p class="muted">Reservations pause on closed dates. Recheck existing plans after changing the calendar.</p>
+  <?php foreach ($holidays as $date=>$reason): ?>
+    <div class="run-line">
+      <span><?= e(fmt_date($date).' · '.$reason) ?></span>
+      <?php if ($canEditCalendar && $date>=$today): ?>
+        <form method="post" action="<?= e(url('/planning/calendar')) ?>">
+          <?= App\Core\Csrf::field() ?><input type="hidden" name="day" value="<?= e($date) ?>">
+          <button type="submit" class="btn" name="remove" value="1">Remove holiday</button>
+        </form>
+      <?php endif; ?>
+    </div>
+  <?php endforeach; ?>
+  <?php if ($canEditCalendar): ?>
+    <form class="inline-form" method="post" action="<?= e(url('/planning/calendar')) ?>">
+      <?= App\Core\Csrf::field() ?>
+      <div><?= field('day','Closed date','',['type'=>'date','required'=>true,'min'=>$today]) ?></div>
+      <div><?= field('reason','Holiday name','',['maxlength'=>100,'required'=>true]) ?></div>
+      <button class="btn">Save holiday</button>
+    </form>
+  <?php endif; ?>
+</details>
 <p class="plan-legend"><span class="plan-key plan-proposed">Proposed</span> <span class="plan-key plan-queued">Planned</span> <span class="plan-key plan-active">Running</span> <span class="plan-key plan-done">Done</span> <span class="plan-key plan-late">Late</span> <span class="muted">Two weeks from <?= e(date('j M', strtotime($from))) ?>. Click a bar to change its dates or machine.</span></p>
 <div class="card flush">
 <table class="table plan-board">
   <thead>
     <tr><th class="plan-ws">Machine</th>
-    <?php foreach ($days as $d): ?><th class="plan-day<?= $d['weekend'] ? ' plan-weekend' : '' ?><?= $d['today'] ? ' plan-today' : '' ?>"><?= e($d['dow']) ?><br><?= e($d['day']) ?></th><?php endforeach; ?>
+    <?php foreach ($days as $d): ?><th class="plan-day<?= $d['closed'] ? ' plan-weekend' : '' ?><?= $d['today'] ? ' plan-today' : '' ?>"><?= e($d['dow']) ?><br><?= e($d['day']) ?><?php if ($d['closed']): ?><br><small title="<?= e($d['closed']) ?>">Off</small><?php endif; ?></th><?php endforeach; ?>
     </tr>
   </thead>
   <?php foreach ($rows as $r): $ws = $r['ws']; ?>
   <tbody class="plan-machine">
     <?php foreach ($r['lanes'] as $li => $cells): ?>
     <tr>
-      <?php if ($li === 0): ?><th scope="row" class="plan-ws" rowspan="<?= count($r['lanes']) ?>"><?= e($ws['code']) ?> <span class="muted"><?= e($ws['name']) ?></span><?= $ws['status'] === 'MAINTENANCE' ? '<br>' . pill('Maintenance', 'warn') : '' ?></th><?php endif; ?>
+      <?php if ($li === 0): ?><th scope="row" class="plan-ws" rowspan="<?= count($r['lanes']) ?>"><?= e($ws['code']) ?> <span class="muted"><?= e($ws['name']) ?></span><?= in_array($ws['status'],['STOPPED','MAINTENANCE'],true) ? '<br>' . pill(ucfirst(strtolower($ws['status'])), 'warn') : '' ?></th><?php endif; ?>
       <?php foreach ($cells as $c): ?>
         <?php if ($c[0] === 'gap'): ?>
           <td colspan="<?= (int) $c[1] ?>" class="plan-gap"></td>
@@ -82,7 +105,7 @@ $cls = static fn (array $j): string => $j['status'] === 'COMPLETED' ? 'plan-done
       <td><?= e($u['fg_code']) ?> <span class="muted"><?= e($u['fg_name']) ?></span></td>
       <td><?= e($u['workstation_code']) ?></td>
       <td class="num"><?= e(fmt_num($u['planned_qty'], 0)) ?></td>
-      <td><?= e($u['delivery_date'] ? substr((string) $u['delivery_date'], 0, 10) : '-') ?></td>
+      <td><?= e($u['delivery_date'] ? fmt_date($u['delivery_date']) : '-') ?></td>
       <td><?= status_pill($u['status']) ?></td>
       <td class="actions"><?php if ($canPlan): ?><a href="<?= e(url('/job-cards/' . $u['job_card_id'] . '/plan')) ?>">Plan</a><?php endif; ?></td>
     </tr>

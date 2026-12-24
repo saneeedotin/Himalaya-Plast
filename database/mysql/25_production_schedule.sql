@@ -134,6 +134,7 @@ BEGIN
     WHERE l.sales_order_id=p_id ORDER BY s.start_day;
   SELECT po.id,po.po_number,po.status FROM shortage_orders s JOIN purchase_orders po ON po.id=s.po_id
     WHERE s.order_id=p_id AND fn_can(p_actor,'PurchaseOrders','read');
+  SELECT closed_day,reason FROM factory_holidays WHERE closed_day>=CURDATE() ORDER BY closed_day;
   SELECT i.code,s.name AS supplier FROM v_schedule_material m JOIN items i ON i.id=m.rm_item_id
     LEFT JOIN suppliers s ON i.preferred_supplier_id=s.id AND s.status='ACTIVE'
     WHERE m.sales_order_id=p_id AND m.buy_qty>0 AND fn_can(p_actor,'PurchaseOrders','create');
@@ -175,6 +176,11 @@ BEGIN
       OR (s.die_id IS NOT NULL AND d.status<>'ACTIVE')
       OR EXISTS(SELECT 1 FROM downtime_logs t WHERE t.workstation_id=w.id AND t.end_time IS NULL))) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Check every line for an available machine, active die and current dates.';
+  END IF;
+  IF EXISTS(SELECT 1 FROM production_slots s JOIN sales_order_items l ON l.id=s.line_id
+    WHERE l.sales_order_id=p_order AND (DAYOFWEEK(s.start_day)=1 OR DAYOFWEEK(s.end_day)=1
+      OR EXISTS(SELECT 1 FROM factory_holidays h WHERE h.closed_day IN (s.start_day,s.end_day)))) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Choose working days for the start and finish. Sundays and factory holidays are closed.';
   END IF;
   IF EXISTS(SELECT 1 FROM production_slots a JOIN sales_order_items l ON l.id=a.line_id
     JOIN sales_order_items k ON k.sales_order_id=l.sales_order_id AND l.id<>k.id JOIN production_slots b ON b.line_id=k.id

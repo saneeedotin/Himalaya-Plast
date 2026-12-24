@@ -8,8 +8,8 @@
 </div>
 <section class="card">
   <dl class="facts">
-    <div><dt>Status</dt><dd><?= e($ws['status']) ?></dd></div>
-    <div><dt>Hourly rate</dt><dd><?= e(fmt_num($ws['hourly_rate'])) ?></dd></div>
+    <div><dt>Status</dt><dd><?= $ws['stopped'] ? pill('Stopped now','fail') : e($ws['status']) ?></dd></div>
+    <div><dt>Hourly rate</dt><dd><?= $ws['hourly_rate']>0 ? '₹'.e(fmt_num($ws['hourly_rate'])) : pill('Not set','warn') ?></dd></div>
     <div><dt>Dies on active jobs</dt><dd><?= $activeDies ? e(implode(', ', $activeDies)) : 'None recorded' ?></dd></div>
   </dl>
 </section>

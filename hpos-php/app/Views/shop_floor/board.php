@@ -20,7 +20,7 @@ $canUpdate = can('Production', 'update'); ?>
       <h3><?= e($r['workstation_code'].' · '.$r['fg_name']) ?></h3></div>
     <?= qc_badge($r['state']) ?>
   </div>
-  <p><?= e($r['batch_number'].' · '.trim_zeros($r['batch_output_qty']).' m'.($r['carton_serial'] ? ' · '.$r['carton_serial'] : '')) ?></p>
+  <p><?= e($r['batch_number'].' · '.trim_zeros(fmt_num($r['batch_output_qty'],3)).' m'.($r['carton_serial'] ? ' · '.$r['carton_serial'] : '')) ?></p>
   <p><strong><?= e($r['report_number']) ?></strong> · <?= e($r['rework_notes']) ?></p>
   <?php if ($r['state']==='RECHECK'): ?>
     <p><?= e(trim_zeros($r['corrected_m']).' m corrected · '.$r['correction']) ?>. Awaiting QC.</p>
@@ -83,7 +83,7 @@ $canUpdate = can('Production', 'update'); ?>
         <?php foreach ([100, 500, 1000] as $m): ?>
           <form method="post" action="<?= e(url('/production/log')) ?>">
             <?= App\Core\Csrf::field() ?><input type="hidden" name="job_card_id" value="<?= e($c['job_card_id']) ?>"><input type="hidden" name="type" value="METERS"><input type="hidden" name="amount" value="<?= $m ?>"><input type="hidden" name="back" value="/shop-floor">
-            <button class="btn btn-primary btn-lg" type="submit">+<?= number_format($m) ?> m</button>
+            <button class="btn btn-primary btn-lg" type="submit">+<?= fmt_num($m,0) ?> m</button>
           </form>
         <?php endforeach; ?>
       </div>
@@ -120,7 +120,7 @@ $canUpdate = can('Production', 'update'); ?>
   <section class="card floor-card">
     <div class="floor-head">
       <h3><?= e($w['code']) ?> <small><?= e($w['name']) ?></small></h3>
-      <?= pill(ucfirst(strtolower($w['status'])), $w['status'] === 'RUNNING' ? 'ok' : ($w['status'] === 'MAINTENANCE' ? 'fail' : 'neutral')) ?>
+      <?= $stop ? pill('Stopped','fail') : pill(ucfirst(strtolower($w['status'])), $w['status'] === 'RUNNING' ? 'ok' : ($w['status'] === 'MAINTENANCE' ? 'fail' : 'neutral')) ?>
     </div>
     <?php if ($stop): ?>
       <p>Stopped since <?= e(fmt_dt($stop['start_time'])) ?>: <?= e($reasons[$stop['reason_code']] ?? $stop['reason_code']) ?></p>

@@ -225,7 +225,7 @@ final class QcSheetController extends Controller
         $active=array_values(array_filter($jobs,static fn($j)=>$j['status']==='ACTIVE' && $j['batch_number']));
         if (!$row['job_card_id'] && count($active)===1) $row['job_card_id']=$active[0]['job_card_id'];
         $job=array_column($jobs,null,'job_card_id')[$row['job_card_id']] ?? [];
-        $row+=['m_no'=>$job['last_machine'] ?? $job['workstation_code'] ?? '', 'colour'=>$job['last_colour'] ?? $job['colour'] ?? '',
+        $row+=['m_no'=>$job['last_machine'] ?? $job['workstation_code'] ?? '', 'colour'=>$job['colour'] ?? $job['last_colour'] ?? '',
             'first'=>$job['first_serial'] ?? 1,'supervisor'=>$job['supervisor'] ?? '',
             'metres'=>trim_zeros($job['last_metres'] ?? $job['carton_m'] ?? '')];
         return ['title'=>'Start a QC sheet','row'=>$row,'jobCards'=>$jobs,'job'=>$job,'labels'=>$this->labels(),'ctl'=>$this,

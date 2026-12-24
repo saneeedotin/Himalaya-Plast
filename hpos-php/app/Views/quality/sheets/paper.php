@@ -28,7 +28,7 @@ $pad=max(count($rows),!empty($printing) ? 35 : 6);
       <tr<?= $r['is_void'] ? ' class="void"' : '' ?>>
         <td><?= e(Sheet::serial($r)) ?></td>
         <?php foreach ($cols as $f): ?>
-          <?php if (!$f): ?><td title="<?= e($r['measured_at']) ?>"><?= e(substr($r['measured_at'],0,10)===$s['mfg_date'] ? substr($r['measured_at'],11,5) : substr($r['measured_at'],0,16)) ?></td>
+          <?php if (!$f): ?><td title="<?= e($r['measured_at']) ?>"><?= e(substr($r['measured_at'],0,10)===$s['mfg_date'] ? substr($r['measured_at'],11,5) : fmt_dt($r['measured_at'])) ?></td>
           <?php else: ?><td<?= in_array($f['code'],$outs,true) ? ' class="out"' : '' ?>><?= e(Sheet::cell($f,$values[$r['id']][$f['code']] ?? null)) ?></td><?php endif; ?>
         <?php endforeach; ?>
         <td title="<?= e($r['authorised_name']) ?>"><?= e($r['supervisor'] ?: $r['authorised_name']) ?></td>

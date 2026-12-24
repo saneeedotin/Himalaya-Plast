@@ -63,7 +63,7 @@ final class ItemController extends Controller
                 }
             }
         }
-        $this->render('items/show', ['title' => $item['name'], 'item' => $item, 'materials' => $sets[3] ?? [],
+        $this->render('items/show', ['title' => $item['name'], 'item' => $item, 'materials' => $sets[3] ?? [], 'standard' => $sets[4][0] ?? [],
             'packaging' => $item['category']==='FINISHED_GOODS' && can('Items','update')
                 ? Db::rows('sp_item_list', [$this->uid(),'PACKAGING']) : [],
             'boms' => $sets[1] ?? [], 'ledger' => $sets[2] ?? [], 'specs' => $specs, 'specFields' => $specFields, 'suppliers' => $suppliers]);
@@ -79,6 +79,18 @@ final class ItemController extends Controller
             }
         }
         return $out;
+    }
+
+    public function saveCartonStandard(array $p): void
+    {
+        foreach (['max_m','standard_kg'] as $field) {
+            if (!preg_match('/^[0-9]{1,9}([.][0-9]{1,3})?$/D', $this->str($field))) {
+                throw new AppError('Enter the standard length and weight with up to three decimal places.');
+            }
+        }
+        Db::call('sp_carton_standard_save', [$this->uid(), $p['id'], $this->str('max_m'), $this->str('standard_kg')]);
+        Flash::success('Carton size and weight saved.');
+        redirect('/items/' . $p['id'] . '#packaging');
     }
 
     public function savePackaging(array $p): void
@@ -104,7 +116,11 @@ final class ItemController extends Controller
         if ($lot !== '' && (!is_numeric($lot) || (float) $lot < 0)) {
             throw new AppError('The smallest order must be a number, zero or more.');
         }
-        Db::call('sp_item_buying_save', [$this->uid(), $item['id'], $lead === '' ? null : (int) $lead, $lot === '' ? null : $lot, $this->nul('preferred_supplier_id')]);
+        $pack = $this->nul('pack_size');
+        if ($pack !== null && (!preg_match('/^\d{1,13}(?:\.\d{1,3})?$/D',$pack) || (float)$pack <= 0)) {
+            throw new AppError('Enter the positive stock quantity in a full bag or pack.');
+        }
+        Db::call('sp_buying_pack_save', [$this->uid(), $item['id'], $lead === '' ? null : (int) $lead, $lot === '' ? null : $lot, $this->nul('preferred_supplier_id'), $pack]);
         Flash::success('Buying details saved.');
         redirect('/items/' . $item['id']);
     }

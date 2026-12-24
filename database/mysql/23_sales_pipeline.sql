@@ -81,7 +81,7 @@ DROP PROCEDURE IF EXISTS sp_pipeline_detail $$
 CREATE PROCEDURE sp_pipeline_detail(IN p_actor CHAR(36), IN p_id CHAR(36), IN p_revision INT)
 BEGIN
   CALL sp_require_permission(p_actor,'SalesOrders','read');
-  SELECT * FROM v_sales_pipeline WHERE id=p_id;
+  SELECT p.*,fn_credit_days(p.customer_id) AS credit_days FROM v_sales_pipeline p WHERE p.id=p_id;
   SELECT q.*,u.name AS author,s.name AS sender,
          (SELECT SUM(amount) FROM sales_quote_lines l WHERE l.enquiry_id=q.enquiry_id AND l.revision=q.revision) AS total
     FROM sales_quotations q JOIN users u ON u.id=q.created_by LEFT JOIN users s ON s.id=q.sent_by
@@ -231,6 +231,7 @@ BEGIN
       FROM sales_quotations WHERE enquiry_id=p_id AND revision=v_rev;
     INSERT INTO sales_order_items(sales_order_id,item_id,qty,rate)
       SELECT v_id,item_id,qty,rate FROM sales_quote_lines WHERE enquiry_id=p_id AND revision=v_rev;
+    CALL sp_check_po_reference(v_customer,p_ref,v_id);
     INSERT INTO customer_pos(order_id,customer_id,po_number,po_date,file_id)
       VALUES(v_id,v_customer,TRIM(p_ref),p_date,p_file);
     UPDATE sales_enquiries SET order_id=v_id WHERE id=p_id;

@@ -29,7 +29,7 @@ $isCashBank = $head && in_array($head['subtype'], ['CASH', 'BANK', 'CHEQUE', 'WA
     <tr class="subtotal"><td colspan="7">Opening balance</td><td class="num"><?= e(drcr($head['opening'])) ?></td></tr>
   <?php foreach ($rows as $r): ?>
     <tr>
-      <td><?= e(substr((string) $r['voucher_date'], 0, 10)) ?></td>
+      <td><?= e(fmt_date($r['voucher_date'])) ?></td>
       <td><a href="<?= e(url('/books/vouchers/' . $r['voucher_id'])) ?>"><?= e($r['voucher_number']) ?></a></td>
       <td><?= e($types[$r['voucher_type']] ?? $r['voucher_type']) ?></td>
       <td><?= e($r['against']) ?></td>

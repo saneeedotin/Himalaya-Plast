@@ -21,6 +21,7 @@
 .run-metrics dd { margin:4px 0 0; font-size:17px; font-weight:650; font-variant-numeric:tabular-nums; }
 .run-line { justify-content:space-between; padding:14px 0; border-top:1px solid var(--border); overflow-wrap:anywhere; }
 .run-form { align-items:flex-end; margin:12px 0; gap:12px; }
+.run-form[hidden] { display:none; }
 .run-form > :is(label,div) { flex:1 1 125px; margin:0; min-width:0; }
 .run-form > label:has(select) { flex-basis:245px; }
 .run-form :is(input,select) { margin-bottom:0; width:100%; }

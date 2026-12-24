@@ -237,17 +237,35 @@ BEGIN
 END $$
 
 -- p_values: [{"code":"PIN","value":"5.02"}, {"code":"FITTING","value":"OK"}, ...]; empty values are ignored
--- Some installations use the original two-choice colour check. Keep its
--- failure option and adapt the passing label only for a grey product.
-DROP FUNCTION IF EXISTS fn_qc_choices $$
-CREATE FUNCTION fn_qc_choices(p_code VARCHAR(30), p_label VARCHAR(60), p_choices VARCHAR(255), p_colour VARCHAR(40))
-RETURNS VARCHAR(255) DETERMINISTIC NO SQL
+-- Colour is determined by the product. Retain the template's failure codes.
+DROP FUNCTION IF EXISTS fn_qc_colour_key $$
+CREATE FUNCTION fn_qc_colour_key(p_code VARCHAR(30),p_label VARCHAR(60),p_colour VARCHAR(40))
+RETURNS VARCHAR(40) DETERMINISTIC NO SQL
 BEGIN
-  IF (p_code IN ('COLOUR','COLOR') OR TRIM(p_label) IN ('Colour','Color'))
-     AND TRIM(p_colour) IN ('Grey','Gray') AND p_choices REGEXP '^BLACK=Black;NOT_OK=Not OK$' THEN
-    RETURN CONCAT('GREY=Grey;',SUBSTRING_INDEX(p_choices,';',-1));
+  IF (p_code IN ('COLOUR','COLOR') OR TRIM(p_label) IN ('Colour','Color')) AND NULLIF(TRIM(p_colour),'') IS NOT NULL THEN
+    IF TRIM(p_colour) IN ('Grey','Gray') THEN RETURN 'GREY'; END IF;
+    IF TRIM(p_colour) REGEXP '^[a-zA-Z0-9]+$' AND CHAR_LENGTH(TRIM(p_colour))<=30 THEN RETURN UPPER(TRIM(p_colour)); END IF;
+    RETURN 'AS_SPECIFIED';
   END IF;
-  RETURN p_choices;
+  RETURN NULL;
+END $$
+
+DROP FUNCTION IF EXISTS fn_qc_choices $$
+CREATE FUNCTION fn_qc_choices(p_code VARCHAR(30), p_label VARCHAR(60), p_choices VARCHAR(255), p_colour VARCHAR(40), p_bad VARCHAR(255))
+RETURNS VARCHAR(512) DETERMINISTIC NO SQL
+BEGIN
+  DECLARE expected VARCHAR(40) DEFAULT fn_qc_colour_key(p_code,p_label,p_colour);
+  DECLARE opts VARCHAR(512);
+  DECLARE pair VARCHAR(255);
+  IF expected IS NULL OR p_choices IS NULL THEN RETURN p_choices; END IF;
+  SET opts=CONCAT(expected,'=',IF(expected='GREY','Grey',REPLACE(REPLACE(TRIM(p_colour),';',','),'=',':')));
+  WHILE p_choices<>'' DO
+    SET pair=SUBSTRING_INDEX(p_choices,';',1);
+    IF FIND_IN_SET(SUBSTRING_INDEX(pair,'=',1),REPLACE(p_bad,';',',')) THEN SET opts=CONCAT(opts,';',pair); END IF;
+    SET p_choices=SUBSTRING(p_choices,CHAR_LENGTH(pair)+2);
+  END WHILE;
+  IF LOCATE(';',opts)=0 THEN SET opts=CONCAT(opts,';NOT_OK=Not OK'); END IF;
+  RETURN opts;
 END $$
 
 DROP PROCEDURE IF EXISTS sp_qc_sheet_add_row $$
@@ -265,13 +283,15 @@ BEGIN
     SET p_values=p_values->'$.readings';
   END IF;
   DROP TEMPORARY TABLE IF EXISTS tmp_qc_vals;
-  CREATE TEMPORARY TABLE tmp_qc_vals (field_id CHAR(36) NOT NULL, code VARCHAR(30) NOT NULL, label VARCHAR(60) NOT NULL, kind VARCHAR(10) NOT NULL, choices VARCHAR(255) NULL,
+  CREATE TEMPORARY TABLE tmp_qc_vals (field_id CHAR(36) NOT NULL, code VARCHAR(30) NOT NULL, label VARCHAR(60) NOT NULL, kind VARCHAR(10) NOT NULL, choices VARCHAR(512) NULL,
     bad_values VARCHAR(255) NULL, raw_value VARCHAR(200) NOT NULL, num_value DECIMAL(14,4) NULL, is_bad TINYINT NOT NULL DEFAULT 0, PRIMARY KEY (field_id)) ENGINE=MEMORY;
   INSERT INTO tmp_qc_vals (field_id, code, label, kind, choices, bad_values, raw_value)
   SELECT f.id, f.code, f.label, f.kind,
          fn_qc_choices(f.code,f.label,f.choices,(SELECT COALESCE(NULLIF(i.colour,''),s.colour)
-           FROM qc_sheets s JOIN items i ON i.id=s.item_id WHERE s.id=p_sheet_id)),
-         f.bad_values, TRIM(jt.val)
+           FROM qc_sheets s JOIN items i ON i.id=s.item_id WHERE s.id=p_sheet_id),f.bad_values),
+         IF(fn_qc_colour_key(f.code,f.label,(SELECT COALESCE(NULLIF(i.colour,''),s.colour)
+           FROM qc_sheets s JOIN items i ON i.id=s.item_id WHERE s.id=p_sheet_id)) IS NULL,
+           f.bad_values,COALESCE(NULLIF(f.bad_values,''),'NOT_OK')), TRIM(jt.val)
     FROM JSON_TABLE(IFNULL(p_values, JSON_ARRAY()), '$[*]' COLUMNS (code VARCHAR(30) PATH '$.code', val VARCHAR(200) PATH '$.value')) jt
     JOIN qc_fields f ON f.code = (jt.code COLLATE utf8mb4_unicode_ci) AND f.is_active = 1
    WHERE TRIM(IFNULL(jt.val, '')) <> ''
@@ -356,7 +376,9 @@ BEGIN
     FROM qc_sheet_values v JOIN qc_fields f ON f.id = v.field_id JOIN qc_sheet_rows r ON r.id = v.row_id WHERE r.sheet_id = p_id;
   SELECT f.id, f.code, f.label, f.kind, f.unit,
          fn_qc_choices(f.code,f.label,f.choices,(SELECT COALESCE(NULLIF(i.colour,''),s.colour)
-           FROM qc_sheets s JOIN items i ON i.id=s.item_id WHERE s.id=p_id)) AS choices, f.has_limits, f.is_active
+           FROM qc_sheets s JOIN items i ON i.id=s.item_id WHERE s.id=p_id),f.bad_values) AS choices,
+         fn_qc_colour_key(f.code,f.label,(SELECT COALESCE(NULLIF(i.colour,''),s.colour)
+           FROM qc_sheets s JOIN items i ON i.id=s.item_id WHERE s.id=p_id)) AS colour_key, f.has_limits, f.is_active
     FROM qc_fields f
    WHERE f.is_active = 1 OR EXISTS (SELECT 1 FROM qc_sheet_values v JOIN qc_sheet_rows r ON r.id = v.row_id WHERE v.field_id = f.id AND r.sheet_id = p_id)
    ORDER BY f.sort_no, f.label;

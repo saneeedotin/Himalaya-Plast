@@ -72,9 +72,12 @@ DROP PROCEDURE IF EXISTS sp_buying_advice $$
 CREATE PROCEDURE sp_buying_advice(IN p_actor CHAR(36))
 BEGIN
   CALL sp_require_permission(p_actor, 'PurchaseOrders', 'read');
-  SELECT a.*, (SELECT po.po_number FROM purchase_order_items poi JOIN purchase_orders po ON po.id = poi.purchase_order_id
+  SELECT a.*, b.pack_size, fn_setting_num('cover_days',14) AS cover_days,
+         CASE WHEN a.status='OK' THEN 0 WHEN b.pack_size IS NULL THEN a.suggested_qty
+           ELSE CEIL(GREATEST(a.target_qty-a.position_qty,IFNULL(a.reorder_qty,0),0)/b.pack_size)*b.pack_size END AS order_qty,
+         (SELECT po.po_number FROM purchase_order_items poi JOIN purchase_orders po ON po.id = poi.purchase_order_id
                 WHERE poi.item_id = a.item_id AND po.status = 'DRAFT' ORDER BY po.created_at DESC LIMIT 1) AS draft_po
-    FROM v_rm_advice a
+    FROM v_rm_advice a LEFT JOIN supplier_packs b ON b.item_id=a.item_id
    ORDER BY FIELD(a.status, 'ORDER_NOW', 'ORDER_SOON', 'OK'), a.supplier_name IS NULL, a.supplier_name, a.name;
   SELECT id, name FROM suppliers WHERE status = 'ACTIVE' ORDER BY name;
 END $$

@@ -7,7 +7,7 @@ use App\Core\AppError;
 use App\Core\Db;
 use App\Core\Flash;
 
-/** The receiving page and intake of raw material without a purchase order. */
+/** The receiving page and intake of raw material or packaging without a purchase order. */
 final class ScanController extends Controller
 {
     public function receiveForm(): void
@@ -20,7 +20,8 @@ final class ScanController extends Controller
 
         $items = $orders = [];
         if ($canReceive) {
-            foreach (Db::rows('sp_item_list', [$this->uid(), 'RAW_MATERIAL']) as $i) {
+            foreach (Db::rows('sp_item_list', [$this->uid(), null]) as $i) {
+                if (!in_array($i['category'], ['RAW_MATERIAL','PACKAGING'], true)) continue;
                 $items[$i['code']] = $i['code'] . ' ' . $i['name'] . ' (' . $i['uom'] . ')';
             }
         }
@@ -41,7 +42,7 @@ final class ScanController extends Controller
     }
 
     /**
-     * Receive a lot of raw material: a number of bags of one weight each. The lot reference (the supplier's lot or bill
+     * Receive raw material or packaging in the item's stock unit. The lot reference (the supplier's lot or bill
      * number, or a barcode if the bag has one) is optional; without it the lot gets the next serial number.
      */
     public function receive(): void
@@ -51,13 +52,13 @@ final class ScanController extends Controller
         $weight = $this->str('qty');
         $bags = $this->str('bags') === '' ? '1' : $this->str('bags');
         if ($code === '') {
-            throw new AppError('Choose the raw material.');
+            throw new AppError('Choose the raw material or packaging.');
         }
-        if (!ctype_digit($bags) || (int) $bags < 1 || (int) $bags > 1000) {
-            throw new AppError('The number of bags is a whole number from 1 to 1,000.');
+        if (!ctype_digit($bags) || (int) $bags < 1 || (int) $bags > 1000000) {
+            throw new AppError('The number of bags or units must be a whole number from 1 to 10,00,000.');
         }
-        if (!is_numeric($weight) || (float) $weight <= 0) {
-            throw new AppError('Enter the weight of one bag above zero.');
+        if (!preg_match('/^\d{1,13}(\.\d{1,3})?$/D', $weight) || (float) $weight <= 0) {
+            throw new AppError('Enter a quantity above zero per bag or unit, with up to three decimal places.');
         }
         if (mb_strlen($lot) > 60) {
             throw new AppError('The lot reference can be up to 60 characters.');

@@ -10,7 +10,7 @@ use App\Core\SlotPlanner;
 
 /**
  * The production planning board: machines down the side, days across the top, each planned job card a bar.
- * Planning is advice for the floor. An overlap on one machine is shown and warned about, never refused.
+ * The database checks both machines and dies again under lock before saving.
  */
 final class PlanningController extends Controller
 {
@@ -22,9 +22,10 @@ final class PlanningController extends Controller
         $sets = Db::call('sp_plan_board', [$this->uid(), $monday, self::DAYS]);
         $today = date('Y-m-d');
         $days = [];
+        $holidays = array_column($sets[3] ?? [], 'reason', 'closed_day');
         for ($i = 0; $i < self::DAYS; $i++) {
             $d = strtotime("$monday +$i day");
-            $days[] = ['date' => date('Y-m-d', $d), 'dow' => date('D', $d), 'day' => date('d', $d), 'weekend' => (int) date('N', $d) >= 6, 'today' => date('Y-m-d', $d) === $today];
+            $days[] = ['date' => date('Y-m-d', $d), 'dow' => date('D', $d), 'day' => date('d', $d), 'closed' => $holidays[date('Y-m-d', $d)] ?? (date('w',$d)==='0' ? 'Sunday' : ''), 'today' => date('Y-m-d', $d) === $today];
         }
         [$queue,$proposals] = can('SalesOrders','read') ? Db::call('sp_schedule_queue', [$this->uid()]) : [[],[]];
         $byMachine = [];
@@ -52,8 +53,22 @@ final class PlanningController extends Controller
             'title' => 'Planning board', 'days' => $days, 'rows' => $rows, 'unplanned' => $sets[2] ?? [], 'from' => $monday,
             'prev' => date('Y-m-d', strtotime("$monday -7 day")), 'next' => date('Y-m-d', strtotime("$monday +7 day")),
             'thisWeek' => $this->monday($today), 'today' => $today,
+            'holidays'=>$holidays, 'canEditCalendar'=>!empty($sets[4][0]['can_edit']) && can('WorkOrders','update'),
             'progress' => $progress, 'canQuality' => $canQuality, 'canDispatch' => $canDispatch, 'queue'=>$queue,
         ]);
+    }
+
+    public function calendar(): void
+    {
+        $day = $this->str('day');
+        $reason = $this->str('remove') === '1' ? null : $this->str('reason');
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/D', $day) || date('Y-m-d', (int)strtotime($day)) !== $day
+            || mb_strlen((string)$reason)>100) {
+            throw new AppError('Check the date and keep the name within 100 characters.');
+        }
+        Db::call('sp_calendar_save', [$this->uid(), $day, $reason]);
+        Flash::success('Calendar updated. Review any existing bookings across this date.');
+        redirect('/planning?from='.$day);
     }
 
     public function schedule(array $p): void
@@ -82,20 +97,32 @@ final class PlanningController extends Controller
             $plan = $data['plan'];
             Db::call('sp_schedule_save', [$this->uid(),$id,$plan['revision'],$plan['plan_version'],
                 $data['priority'],json_encode($slots, JSON_THROW_ON_ERROR)]);
-            Flash::success('Schedule saved. Stock will be reserved when the order is released.');
+            if ($this->str('next') === 'release' && can('SalesOrders','update')) {
+                // The plan is saved first. A later edit must invalidate this release attempt.
+                try {
+                    Db::call('sp_release_order',[$this->uid(),$id,$plan['plan_version']+1]);
+                    Flash::success('Plan saved and released to production. Materials reserved.');
+                } catch (AppError $e) {
+                    if ($e->isForbidden()) throw $e;
+                    Flash::error('Plan saved. Release blocked. '.$e->getMessage());
+                }
+            } else {
+                Flash::success('Schedule saved. Stock will be reserved when the order is released.');
+            }
             redirect('/orders/' . $id);
         }, 'planning/schedule', $data);
     }
 
     private function scheduleData(string $id): array
     {
-        [$header,$lines,$machines,$dies,$busy,$materials,$purchases] = Db::call('sp_schedule_detail', [$this->uid(),$id]);
+        [$header,$lines,$machines,$dies,$busy,$materials,$purchases,$closed] = Db::call('sp_schedule_detail', [$this->uid(),$id]);
         if (!$header) {
             throw new AppError('Only approved or planned orders can be scheduled. Reopen the planning board.');
         }
         $plan = $header[0];
         $priority = $plan['priority'] ?: 'Normal';
-        $suggestions = SlotPlanner::suggest($lines,$machines,$busy,(float)$plan['speed'],date('Y-m-d'));
+        $holidays = array_column($closed, 'reason', 'closed_day');
+        $suggestions = SlotPlanner::suggest($lines,$machines,$busy,(float)$plan['speed'],date('Y-m-d'),$holidays);
         $values = $suggestions;
         foreach ($lines as $line) {
             if ($line['machine_id'] && empty($_GET['suggest'])) {
@@ -103,7 +130,7 @@ final class PlanningController extends Controller
                     'start'=>$line['start_day'], 'end'=>$line['end_day']];
             }
         }
-        return compact('plan','priority','lines','machines','dies','busy','materials','purchases','id','values')
+        return compact('plan','holidays','priority','lines','machines','dies','busy','materials','purchases','id','values')
             + ['title'=>'Schedule ' . $plan['order_number']];
     }
 
@@ -121,12 +148,8 @@ final class PlanningController extends Controller
                     throw new AppError('Give both a start and an end date.');
                 }
             }
-            $res = Db::row('sp_job_card_plan', [$this->uid(), $p['id'], $row['workstation_id'] ?: null, $row['planned_start'], $row['planned_end']]);
-            if ((int) ($res['clashes'] ?? 0) > 0) {
-                Flash::error('Planned, but it overlaps ' . $res['clash_list'] . ' on the same machine.');
-            } else {
-                Flash::success('Planned.');
-            }
+            Db::call('sp_job_card_plan', [$this->uid(), $p['id'], $row['workstation_id'] ?: null, $row['planned_start'], $row['planned_end']]);
+            Flash::success('Planned.');
             redirect('/planning?from=' . $row['planned_start']);
         }, 'planning/form', $this->formData($p['id'], $row));
     }
@@ -198,11 +221,12 @@ final class PlanningController extends Controller
         $job = $this->must($sets[0][0] ?? null);
         $machines = [];
         foreach ($sets[1] ?? [] as $w) {
-            $machines[$w['id']] = $w['code'] . ' ' . $w['name'] . ($w['status'] === 'MAINTENANCE' ? ' (maintenance)' : '');
+            $machines[$w['id']] = $w['code'] . ' ' . $w['name'] . (in_array($w['status'], ['MAINTENANCE','STOPPED'], true) ? ' (unavailable)' : '');
         }
-        $start = $job['planned_start'] ? substr((string) $job['planned_start'], 0, 10) : date('Y-m-d');
+        $holidays = array_column($sets[2] ?? [], 'reason', 'closed_day');
+        $start = $job['planned_start'] ? substr((string) $job['planned_start'], 0, 10) : SlotPlanner::workingDay(date('Y-m-d'),$holidays);
         $row ??= ['workstation_id' => $job['current_workstation_id'], 'planned_start' => $start,
-            'planned_end' => $job['planned_end'] ? substr((string) $job['planned_end'], 0, 10) : date('Y-m-d', strtotime("$start +2 day"))];
-        return ['title' => 'Plan ' . $job['work_order_number'], 'job' => $job, 'machines' => $machines, 'row' => $row];
+            'planned_end' => $job['planned_end'] ? substr((string) $job['planned_end'], 0, 10) : SlotPlanner::workingDay($start,$holidays,2)];
+        return ['holidays'=>$holidays,'title' => 'Plan ' . $job['work_order_number'], 'job' => $job, 'machines' => $machines, 'row' => $row];
     }
 }

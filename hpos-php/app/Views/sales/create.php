@@ -18,7 +18,9 @@
       <div><?= field('metres','Estimated metres',$row['metres'] ?? '',['type'=>'number','min'=>'0.001','step'=>'0.001']) ?></div>
       <div><?= field('requested_date','Requested delivery',$row['requested_date'] ?? '',['type'=>'date']) ?></div>
     </div>
-    <div class="form-actions"><button class="btn btn-primary">Save enquiry</button>
+    <div class="form-actions">
+      <?php if (empty($id)): ?><button class="btn btn-primary" name="next" value="quote">Save and prepare quotation</button><?php endif; ?>
+      <button class="btn">Save enquiry</button>
       <a class="btn" href="<?= e(url('/enquiries')) ?>">Cancel</a></div>
   </form>
 </section>

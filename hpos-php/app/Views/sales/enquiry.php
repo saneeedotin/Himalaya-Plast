@@ -14,7 +14,7 @@
   </div>
   <p><?= e($enquiry['contact']) ?></p>
   <p><?= nl2br(e($enquiry['requirement'])) ?></p>
-  <p><b><?= $enquiry['metres'] ? e(trim_zeros($enquiry['metres'])) . ' m' : 'Quantity open' ?></b> · Requested delivery <?= e($enquiry['requested_date'] ?? 'to confirm') ?></p>
+  <p><b><?= $enquiry['metres'] ? e(trim_zeros($enquiry['metres'])) . ' m' : 'Quantity open' ?></b> · Requested delivery <?= e(fmt_date($enquiry['requested_date']) ?: 'to confirm') ?></p>
   <small class="muted">Recorded by <?= e($enquiry['creator']) ?> · <?= e(fmt_dt($enquiry['created_at'])) ?></small>
 </section>
 <?php if ($versions): ?>

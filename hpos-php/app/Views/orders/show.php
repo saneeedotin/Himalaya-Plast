@@ -8,7 +8,7 @@ $canUpdate = can('SalesOrders', 'update');
 $missingBoms = array_column(array_filter($lines, static fn (array $line): bool => !empty($line['missing_bom'])), null, 'item_id');
 $started = (float) $order['produced_qty'] > 0; ?>
 <div class="page-head">
-  <h1><?= e($order['order_number']) ?> <?= status_pill($order['status']) ?><?= (int) $order['is_overdue'] === 1 ? ' ' . pill('Overdue', 'fail') : '' ?></h1>
+  <h1><?= e($order['order_number']) ?> <?= order_status_pill($order + $po) ?><?= (int) $order['is_overdue'] === 1 ? ' ' . pill('Overdue', 'fail') : '' ?></h1>
   <div class="head-actions">
     <?php if ($editable && $canUpdate): ?><a class="btn" href="<?= e(url("/orders/$id/edit")) ?>">Edit</a><?php endif; ?>
     <?php if (!$po['revision'] && in_array($order['status'], ['DRAFT', 'PROFORMA_SENT', 'CANCELLED'], true) && can('SalesOrders', 'delete')): ?>
@@ -23,8 +23,9 @@ $started = (float) $order['produced_qty'] > 0; ?>
   <dl class="facts">
     <div><dt>Customer</dt><dd><?php if ($order['customer_id']): ?><a href="<?= e(url('/customers/' . $order['customer_id'])) ?>"><?= e($order['customer_name']) ?></a><?php else: ?><?= e($order['customer_name']) ?><?php endif; ?></dd></div>
     <div><dt>GSTIN</dt><dd><?= e($order['customer_gstin'] ?: '-') ?></dd></div>
+    <?php if ($order['agreed_days']!==null): ?><div><dt>Payment terms</dt><dd><?= $order['agreed_days'] ? (int)$order['agreed_days'].' days from invoice' : 'Advance' ?></dd></div><?php endif; ?>
     <div><dt>Order date</dt><dd><?= e(fmt_dt($order['transaction_date'])) ?></dd></div>
-    <div><dt>Delivery by</dt><dd><?= e(substr((string) $order['delivery_date'], 0, 10)) ?></dd></div>
+    <div><dt>Delivery by</dt><dd><?= e(fmt_date($order['delivery_date'])) ?></dd></div>
     <div><dt>Customer channel</dt><dd><?= e(App\Controllers\OrderController::APPROVAL[$order['approval_method']] ?? $order['approval_method']) ?></dd></div>
     <div><dt>Total</dt><dd><?= e(fmt_num($order['total_amount'])) ?></dd></div>
     <?php if ($order['confirmed_at']): ?><div><dt>Released</dt><dd><?= e(fmt_dt($order['confirmed_at'])) ?> by <?= e($order['confirmed_by_name']) ?></dd></div><?php endif; ?>
@@ -33,7 +34,7 @@ $started = (float) $order['produced_qty'] > 0; ?>
   <?php if (!empty($projection)): $p = $projection; ?>
     <p class="delivery-check"><strong>Delivery check</strong> <?= health_pill($p['health']) ?>
       <?php if ($p['basis'] !== 'DONE'): ?>
-        Production can finish about <strong><?= e(substr((string) $p['projected_finish'], 0, 10)) ?></strong>; earliest realistic delivery <strong><?= e(substr((string) $p['suggested_delivery'], 0, 10)) ?></strong>
+        Production can finish about <strong><?= e(fmt_date($p['projected_finish'])) ?></strong>; earliest realistic delivery <strong><?= e(fmt_date($p['suggested_delivery'])) ?></strong>
         (<?= (int) $p['slack_days'] >= 0 ? (int) $p['slack_days'] . ' day' . ((int) $p['slack_days'] === 1 ? '' : 's') . ' spare' : abs((int) $p['slack_days']) . ' day' . (abs((int) $p['slack_days']) === 1 ? '' : 's') . ' late' ?> against the date above).
       <?php endif; ?>
       <span class="muted"><?= e(projection_reason($p)) ?> This is advice from the order history and the planning board; the delivery date is yours to set.</span></p>
@@ -54,7 +55,7 @@ $started = (float) $order['produced_qty'] > 0; ?>
 </table>
 </div>
 
-<h2>Raw material check</h2>
+<details class="record-group" <?= (!$started || $missingBoms) ? 'open' : '' ?>><summary>Raw material check</summary>
 <?php if ($hasDeficit && $editable): ?>
   <p class="muted">There is not enough raw material to start production. You can still submit the PO for approval.</p>
 <?php endif; ?>
@@ -99,6 +100,7 @@ $started = (float) $order['produced_qty'] > 0; ?>
 </div>
 <?php endif; ?>
 
+</details>
 <?php if ($canUpdate && !$jobCards && !$deliveries && !$started && in_array($order['status'], ['DRAFT', 'PROFORMA_SENT', 'PO_APPROVED', 'PLANNED', 'CONFIRMED'], true)): ?>
   <div class="form-actions">
     <form method="post" action="<?= e(url("/orders/$id/status")) ?>" class="inline" data-confirm="Cancel this order? Reserved material is released.">
@@ -141,7 +143,7 @@ $started = (float) $order['produced_qty'] > 0; ?>
 <?php endif; ?>
 
 <?php if ($reservations): ?>
-<h2>Reserved material</h2>
+<details class="record-group"><summary>Reserved material</summary>
 <div class="card flush">
 <table class="table">
   <thead><tr><th>Raw material</th><th class="num">Quantity</th><th>Status</th></tr></thead>
@@ -152,6 +154,7 @@ $started = (float) $order['produced_qty'] > 0; ?>
   </tbody>
 </table>
 </div>
+</details>
 <?php endif; ?>
 
 <?php if (can('Dispatch', 'create') && in_array($order['status'], ['IN_PRODUCTION', 'READY_TO_DISPATCH', 'DISPATCH_PREP', 'CONFIRMED', 'APPROVED'], true)): ?>
@@ -164,13 +167,14 @@ $started = (float) $order['produced_qty'] > 0; ?>
   <thead><tr><th>Delivery note</th><th>Status</th><th>Transporter</th><th>Vehicle</th><th>LR</th><th>Dispatched</th></tr></thead>
   <tbody>
   <?php foreach ($deliveries as $d): ?>
-    <tr><td><?= e($d['dn_number']) ?></td><td><?= status_pill($d['status']) ?></td><td><?= e($d['transporter_name']) ?></td><td><?= e($d['vehicle_number']) ?></td><td><?= e($d['lr_number']) ?></td><td><?= e(fmt_dt($d['dispatched_at'])) ?></td></tr>
+    <tr><td><a href="<?= e(url('/dispatch/'.$d['id'])) ?>"><?= e($d['dn_number']) ?></a></td><td><?= status_pill($d['status']) ?></td><td><?= e($d['transporter_name']) ?></td><td><?= e($d['vehicle_number']) ?></td><td><?= e($d['lr_number']) ?></td><td><?= e(fmt_dt($d['dispatched_at'])) ?></td></tr>
   <?php endforeach; ?>
   </tbody>
 </table>
 </div>
 <div id="cartons"><?= register_pages('/orders/'.$id,$page,$cartons,'#cartons') ?></div>
 <?php if ($cartons): ?>
+<details class="record-group" <?= $page>1 ? 'open' : '' ?>><summary>Carton history · <?= (int)$order['cartons_total'] ?></summary>
 <div class="card flush">
 <table class="table">
   <thead><tr><th>Carton</th><th>Batch</th><th class="num">Quantity</th><th>Scanned</th></tr></thead>
@@ -181,6 +185,7 @@ $started = (float) $order['produced_qty'] > 0; ?>
   </tbody>
 </table>
 </div>
+</details>
 <?php endif; ?>
 <?php endif; ?>
 
@@ -198,12 +203,12 @@ $started = (float) $order['produced_qty'] > 0; ?>
 </div>
 <?php endif; ?>
 
-<?php if ($collections): ?>
+<?php if ($collections && !$invoices): ?>
 <h2>BookKeeper follow-up</h2>
 <section class="card">
   <?php foreach ($collections as $entry): ?>
     <p><strong><?= e($entry['invoice_no'] ?: 'Invoice needed') ?></strong> · <?= e($entry['state']) ?>
-    <?php if ($entry['total'] !== null): ?> · Billed ₹<?= fmt_num($entry['total']) ?> · Due <?= e($entry['due_date']) ?>
+    <?php if ($entry['total'] !== null): ?> · Billed ₹<?= fmt_num($entry['total']) ?> · Due <?= e(fmt_date($entry['due_date'])) ?>
       <?= $entry['balance'] === null ? ' · Balance unverified' : ' · Outstanding ₹'.fmt_num($entry['balance']) ?>
     <?php endif; ?></p>
   <?php endforeach; ?>
@@ -211,19 +216,34 @@ $started = (float) $order['produced_qty'] > 0; ?>
 </section>
 <?php endif; ?>
 <?php if ($invoices): ?>
-<h2>Invoices</h2>
+<div class="journey-head"><h2>Invoices</h2><a href="<?= e(url('/collections?order='.$id)) ?>">View payment history</a></div>
 <div class="card flush">
 <table class="table">
   <thead><tr><th>Invoice</th><th>Status</th><th>Due</th><th class="num">Total</th><th class="num">Outstanding</th></tr></thead>
   <tbody>
   <?php foreach ($invoices as $i): ?>
-    <tr><td><?= e($i['invoice_number']) ?></td><td><?= status_pill($i['status']) ?></td><td><?= e(substr((string) $i['due_date'], 0, 10)) ?></td><td class="num"><?= e(fmt_num($i['total_amount'])) ?></td><td class="num"><?= e(fmt_num($i['outstanding'])) ?></td></tr>
+    <tr><td><a href="<?= e(url('/invoices/'.$i['id'])) ?>"><?= e($i['invoice_number']) ?></a></td><td><?= status_pill($i['status']) ?></td><td><?= e(fmt_date($i['due_date'])) ?></td><td class="num"><?= e(fmt_num($i['total_amount'])) ?></td><td class="num"><?= e(fmt_num($i['outstanding'])) ?></td></tr>
   <?php endforeach; ?>
   </tbody>
 </table>
 </div>
 <?php endif; ?>
 
+<?php if ($order['archive_owner'] && can('SalesOrders','delete') && !$invoices && !$deliveries && !$workOrders
+    && in_array($order['status'],['DRAFT','CANCELLED','DISPATCHED','COMPLETED'],true)): ?>
+<details class="record-group" <?= $order['archive_reason'] ? 'open' : '' ?>>
+  <summary><?= $order['archive_reason'] ? 'Archived test order' : 'Test data' ?></summary>
+  <form method="post" action="<?= e(url("/orders/$id/training")) ?>" class="inline-form">
+    <?= App\Core\Csrf::field() ?>
+    <?php if ($order['archive_reason']): ?>
+      <p><?= e($order['archive_reason']) ?></p><button class="btn" name="action" value="restore">Restore order</button>
+    <?php else: ?>
+      <?= field('reason','Why is this a test order?','',['required'=>true,'maxlength'=>255]) ?>
+      <button class="btn" name="action" value="archive">Archive test order</button>
+    <?php endif; ?>
+  </form>
+</details>
+<?php endif; ?>
 <h2 id="order-history">Order history</h2>
 <?= register_pages('/orders/'.$id,$historyPage,$events,'#order-history','history') ?>
 <section class="card">

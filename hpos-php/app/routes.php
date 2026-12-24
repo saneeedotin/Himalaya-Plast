@@ -101,6 +101,7 @@ $r->post('/quotations/{id}/sent', [$sales, 'sent'], ['perm'=>['SalesOrders','upd
 $r->post('/quotations/{id}/order', [$sales, 'order'], ['perm'=>['SalesOrders','update']]);
 
 $crud('/orders', $orders = new OrderController(), 'SalesOrders');
+$r->post('/orders/{id}/training', [$orders,'training'], ['perm'=>['SalesOrders','delete']]);
 $r->get('/customer-pos/new', [$orders, 'upload'], ['perm' => ['SalesOrders', 'create']]);
 $r->post('/customer-pos', [$orders, 'readPo'], ['perm' => ['SalesOrders', 'create']]);
 $r->get('/customer-pos/{id}/original', [$orders, 'original'], ['perm' => ['SalesOrders', 'read']]);
@@ -140,6 +141,7 @@ $r->post('/customer-leads/{id}/convert', [$cleads, 'convert'], ['perm' => ['Cust
 
 $planning = new PlanningController();
 $r->get('/planning', [$planning, 'board'], ['perm' => ['WorkOrders', 'read']]);
+$r->post('/planning/calendar', [$planning,'calendar'], ['perm'=>['WorkOrders','update']]);
 $r->get('/planning/orders/{id}', [$planning,'schedule'], ['perm'=>['WorkOrders','read']]);
 $r->post('/planning/orders/{id}', [$planning,'scheduleSave'], ['perm'=>['WorkOrders','create']]);
 $r->get('/job-cards/{id}/plan', [$planning, 'edit'], ['perm' => ['WorkOrders', 'read']]);
@@ -157,6 +159,7 @@ $r->get('/job-cards/{id}/run', [$floor, 'run'], ['perm' => ['Production', 'read'
 $r->get('/machine-stock/jobs/{id}', [$floor, 'storeRun'], ['perm' => ['Stock', 'read']]);
 $r->post('/machine-stock/jobs/{id}', [$floor, 'transfer'], ['perm' => ['Stock', 'create']]);
 $r->post('/job-cards/{id}/output', [$floor, 'output'], ['perm' => ['Production', 'create']]);
+$r->post('/job-cards/{id}/retained', [$floor, 'retain'], ['perm' => ['Production', 'update']]);
 $r->post('/job-cards/{id}/cartons', [$floor, 'carton'], ['perm' => ['Production', 'create']]);
 $r->get('/shop-floor', [$floor, 'board'], ['perm' => ['Production', 'read']]);
 $r->post('/production/log', [$floor, 'log'], ['perm' => ['Production', 'create']]);
@@ -225,6 +228,8 @@ $r->get('/dispatch/{id}', [$dispatch, 'show'], ['perm' => ['Dispatch', 'read']])
 $r->get('/dispatch/{id}/labels', [$dispatch, 'labels'], ['perm' => ['Dispatch', 'read']]);
 $r->get('/dispatch/{id}/print', [$dispatch, 'note'], ['perm' => ['Dispatch', 'read']]);
 $r->post('/dispatch/{id}/cartons', [$dispatch, 'addCarton'], ['perm' => ['Dispatch', 'create']]);
+$r->post('/dispatch/{id}/details', [$dispatch, 'details'], ['perm' => ['Dispatch', 'create']]);
+$r->post('/dispatch/{id}/bill', [$dispatch, 'bill'], ['perm' => ['Accounts', 'update']]);
 $r->post('/dispatch/{id}/transport', [$dispatch, 'transport'], ['perm' => ['Dispatch', 'create']]);
 $r->post('/dispatch/{id}/load', [$dispatch, 'loadCartons'], ['perm' => ['Dispatch', 'scan']]);
 $r->get('/scan/dispatch', [$dispatch, 'scanForm'], ['perm' => ['Dispatch', 'scan']]);
@@ -260,6 +265,7 @@ $r->post('/collections', [$collections, 'save'], ['perm' => ['Accounts', 'update
 $inv = new InvoiceController();
 $r->get('/invoices', [$inv, 'index'], ['perm' => ['Accounts', 'read']]);
 $r->get('/invoices/{id}', [$inv, 'show'], ['perm' => ['Accounts', 'read']]);
+$r->post('/invoices/{id}/references', [$inv, 'references'], ['perm'=>['Accounts','update']]);
 $r->get('/invoices/{id}/print', [$inv, 'print'], ['perm' => ['Accounts', 'read']]);
 
 $pinv = new PurchaseInvoiceController();
@@ -275,6 +281,7 @@ $r->get('/payments', [$pay, 'index'], ['perm' => ['Accounts', 'read']]);
 $r->get('/payments/new', [$pay, 'create'], ['perm' => ['Accounts', 'create']]);
 $r->post('/payments', [$pay, 'store'], ['perm' => ['Accounts', 'create']]);
 $r->post('/payments/{id}/submit', [$pay, 'submit'], ['perm' => ['Accounts', 'update']]);
+$r->post('/payments/{id}/apply', [$pay, 'apply'], ['perm' => ['Accounts', 'update']]);
 $r->post('/payments/{id}/cancel', [$pay, 'cancel'], ['perm' => ['Accounts', 'delete']]);
 
 $ledger = new LedgerController();
@@ -316,6 +323,9 @@ $r->get('/books/vouchers/{id}', [$vch, 'show'], ['perm' => ['Accounts', 'read']]
 $r->post('/books/vouchers/{id}/cancel', [$vch, 'cancel'], ['perm' => ['Accounts', 'delete']]);
 
 $rep = new BookReportController();
+foreach (['production'=>'Production', 'quality'=>'QC', 'dispatch'=>'Dispatch'] as $area=>$resource) {
+    $r->get('/reports/'.$area, static fn() => $rep->operations($area), ['perm'=>[$resource,'read']]);
+}
 $r->get('/books/reports/trial-balance', [$rep, 'trialBalance'], ['perm' => ['Accounts', 'read']]);
 $r->get('/books/reports/profit-loss', [$rep, 'profitLoss'], ['perm' => ['Accounts', 'read']]);
 $r->get('/books/reports/balance-sheet', [$rep, 'balanceSheet'], ['perm' => ['Accounts', 'read']]);
@@ -339,6 +349,7 @@ $crud('/leads', new LeadController(), 'Suppliers');
 $crud('/items', $itemsC = new ItemController(), 'Items');
 $r->post('/items/{id}/specs', [$itemsC, 'saveSpecs'], ['perm' => ['Items', 'update']]);
 $r->post('/items/{id}/buying', [$itemsC, 'saveBuying'], ['perm' => ['Items', 'update']]);
+$r->post('/items/{id}/carton-standard', [$itemsC, 'saveCartonStandard'], ['perm' => ['Items', 'update']]);
 $r->post('/items/{id}/packaging', [$itemsC, 'savePackaging'], ['perm' => ['Items', 'update']]);
 $advice = new BuyingAdviceController();
 $r->get('/buying-advice', [$advice, 'index'], ['perm' => ['PurchaseOrders', 'read']]);

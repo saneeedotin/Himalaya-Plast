@@ -20,7 +20,7 @@ $sources = ['SALES_INVOICE' => ['/invoices/', 'Sales invoice'], 'PURCHASE_INVOIC
 <section class="card">
   <dl class="facts">
     <div><dt>Type</dt><dd><?= e($types[$v['voucher_type']] ?? $v['voucher_type']) ?></dd></div>
-    <div><dt>Date</dt><dd><?= e(substr((string) $v['voucher_date'], 0, 10)) ?></dd></div>
+    <div><dt>Date</dt><dd><?= e(fmt_date($v['voucher_date'])) ?></dd></div>
     <div><dt>Reference</dt><dd><?= e($v['reference'] ?: '-') ?></dd></div>
     <div><dt>Entered by</dt><dd><?= e($v['created_by_name'] ?: 'System') ?></dd></div>
     <?php if (!$manual && isset($sources[$v['source_type']])): [$sp, $sl] = $sources[$v['source_type']]; ?>

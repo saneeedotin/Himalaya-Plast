@@ -46,6 +46,7 @@ return [
         ['label' => 'Work orders',      'path' => '/work-orders',  'perm' => ['WorkOrders', 'read'], 'icon' => 'workflow'],
         ['label' => 'Shop floor',       'path' => '/shop-floor',   'perm' => ['Production', 'read'], 'match' => ['/job-cards'], 'icon' => 'cpu'],
         ['label' => 'Machine stock',    'path' => '/machine-stock', 'perm' => ['Stock', 'read'], 'icon' => 'cpu'],
+        ['label' => 'Production report', 'path' => '/reports/production', 'perm' => ['Production','read'], 'icon' => 'bar-chart'],
         ['label' => 'Production cartons','path' => '/production/cartons', 'perm' => ['Production','read'], 'icon' => 'package'],
         ['label' => 'Downtime',         'path' => '/downtime',     'perm' => ['Production', 'read'], 'icon' => 'alert-triangle'],
         ['label' => 'Hourly handovers',  'path' => '/handovers',    'perm' => ['Production', 'read'], 'icon' => 'arrow-right-left'],
@@ -53,6 +54,7 @@ return [
     ['stage' => 7, 'items' => [
         ['label' => 'QC machines',   'path' => '/quality/machines', 'perm' => ['QC', 'read'], 'icon' => 'cpu'],
         ['label' => 'QC sheets',     'path' => '/quality/sheets', 'perm' => ['QC', 'read'], 'match' => ['/quality/setup'], 'icon' => 'clipboard-list'],
+        ['label' => 'QC report', 'path' => '/reports/quality', 'perm' => ['QC','read'], 'icon' => 'bar-chart'],
         ['label' => 'Batch inspections', 'path' => '/quality',   'perm' => ['QC', 'read'], 'exclude' => ['/quality/sheets', '/quality/machines', '/quality/setup'], 'icon' => 'shield-check'],
     ]],
     ['stage' => 8, 'items' => [
@@ -60,6 +62,7 @@ return [
         ['label' => 'Batches',          'path' => '/stock/batches', 'perm' => ['Stock', 'read'], 'icon' => 'layers'],
     ]],
     ['stage' => 9, 'items' => [
+        ['label' => 'Dispatch report', 'path' => '/reports/dispatch', 'perm' => ['Dispatch','read'], 'icon' => 'bar-chart'],
         ['label' => 'Dispatch',      'path' => '/dispatch',      'perm' => ['Dispatch', 'read'], 'exclude' => ['/dispatch/new'], 'match' => ['/scan/dispatch'], 'icon' => 'truck'],
     ]],
     ['stage' => 10, 'items' => [

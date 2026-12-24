@@ -1,5 +1,7 @@
 # Factory trial fixes and retest guide
 
+> Historical release notes. For the current upgrade and automatic packing workflow, use [Factory operations and accounting rollout](FACTORY-OPERATIONS.md).
+
 ## Upgrade an existing installation
 
 Fresh installations use the numbered MySQL files as usual. For an existing installation with files 01–30 and the previous hardening changes, back up the database (including routines and triggers) and the matching app. Rehearse on a staging copy first.

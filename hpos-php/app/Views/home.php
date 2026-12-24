@@ -4,12 +4,6 @@ $tile = static function (string $label, mixed $value, ?string $href = null, stri
     $cls = 'tile' . ($tone !== '' ? ' tile-' . $tone : '');
     return $href !== null ? '<a class="' . $cls . '" href="' . e(url($href)) . '">' . $inner . '</a>' : '<div class="' . $cls . '">' . $inner . '</div>';
 };
-$stat = static function (string $label, string $value, string $note, ?string $href = null, bool $dark = false): string {
-    $inner = '<span class="stat-label">' . e($label) . '</span><span class="stat-value">' . e($value) . '</span><span class="stat-note">' . e($note) . '</span>';
-    $cls = 'stat' . ($dark ? ' stat-dark' : '');
-    return $href !== null ? '<a class="' . $cls . '" href="' . e(url($href)) . '">' . $inner . '</a>' : '<div class="' . $cls . '">' . $inner . '</div>';
-};
-$first = explode(' ', trim((string) $user['name']))[0];
 $shortcuts = array_values(array_filter([
     ['New sales order', 'Create a proforma', '/orders/new', 'shopping-cart', 'green', ['SalesOrders', 'create']],
     ['Production floor', 'Log metres', '/shop-floor', 'cpu', 'purple', ['Production', 'read']],
@@ -19,34 +13,32 @@ $shortcuts = array_values(array_filter([
     ['Accounting exports', 'Book Keeper, Tally', '/exports', 'download', 'rose', ['Accounts', 'read']],
 ], static fn (array $s): bool => can($s[5][0], $s[5][1])));
 ?>
-<section class="hero">
-  <div class="hero-eyebrow"><span class="chip">Factory</span><?php if ($kpi): ?><span><?= (int) $kpi['machines_running'] ?> machine<?= (int) $kpi['machines_running'] === 1 ? '' : 's' ?> running</span><?php endif; ?></div>
-  <div class="hero-row">
-    <div>
-      <h1>Welcome back, <?= e($first) ?></h1>
-      <?php if ($kpi): ?>
-      <ul class="hero-list">
-        <li><span class="bullet <?= (int) $kpi['machines_down'] > 0 ? 'bullet-bad' : 'bullet-ok' ?>"></span><span><b>Machines:</b> <?= (int) $kpi['machines_running'] ?> running, <?= (int) $kpi['machines_down'] ?> down</span></li>
-        <li><span class="bullet bullet-run"></span><span><b>In production:</b> <a href="<?= e(url('/orders?status=IN_PRODUCTION')) ?>"><?= (int) $kpi['orders_in_production'] ?> order<?= (int) $kpi['orders_in_production'] === 1 ? '' : 's' ?></a> on the floor</span></li>
-        <li><span class="bullet bullet-warn"></span><span><b>Waiting for QC:</b> <a href="<?= e(url('/quality?status=PENDING')) ?>"><?= (int) $kpi['qc_pending'] ?> inspection<?= (int) $kpi['qc_pending'] === 1 ? '' : 's' ?></a></span></li>
-        <li><span class="bullet <?= (int) $kpi['overdue_orders'] > 0 ? 'bullet-bad' : 'bullet-info' ?>"></span><span><b>Overdue:</b> <a href="<?= e(url('/orders')) ?>"><?= (int) $kpi['overdue_orders'] ?> order<?= (int) $kpi['overdue_orders'] === 1 ? '' : 's' ?></a></span></li>
-      </ul>
-      <?php else: ?>
-      <p class="hero-sub">Signed in as <?= e($user['email']) ?><?= !empty($user['roles']) ? ' · ' . e($user['roles']) : '' ?>.</p>
-      <?php endif; ?>
-    </div>
-    <div class="hero-actions">
-      <?php if (can('SalesOrders', 'create')): ?><a class="btn btn-ghost" href="<?= e(url('/enquiries/new')) ?>">New enquiry</a><?php endif; ?>
-      <?php if (can('SalesOrders', 'create')): ?><a class="btn btn-white" href="<?= e(url('/customer-pos/new')) ?>"><?= icon('plus') ?>Upload customer PO</a><?php endif; ?>
-      <?php if (can('Dispatch', 'read')): ?><a class="btn btn-ghost" href="<?= e(url('/dispatch')) ?>"><?= icon('truck') ?>Dispatch</a><?php endif; ?>
-    </div>
+<div class="page-head">
+  <h1>Today at the factory</h1>
+  <div class="head-actions">
+    <?php if (can('SalesOrders','create')): ?>
+      <a class="btn" href="<?= e(url('/enquiries/new')) ?>">New enquiry</a>
+      <a class="btn btn-primary" href="<?= e(url('/customer-pos/new')) ?>">Upload customer PO</a>
+    <?php endif; ?>
   </div>
-</section>
+</div>
+<?php if ($kpi && !empty($kpi['gst_missing']) && (can('Accounts') || can('users'))): ?>
+  <div class="alert alert-error" role="alert">Company GSTIN is missing. Automatic GST invoicing is paused.
+    <?php if (can('users')): ?><a href="<?= e(url('/settings')) ?>">Complete company settings</a><?php endif; ?>
+  </div>
+<?php endif; ?>
+<?php if ($kpi && can('SalesOrders')): ?>
+  <div class="booking-summary">
+    <a href="<?= e(url('/orders?booked=today')) ?>"><strong><?= (int)$kpi['booked_count'] ?> orders booked today</strong></a>
+    <strong>₹<?= fmt_num($kpi['booked_today']) ?></strong>
+    <span>Order value before tax. Sales below reflect posted invoices and returns.</span>
+  </div>
+<?php endif; ?>
 
 <?php if ($reminders && array_sum($reminders)): ?>
 <section class="card">
   <div class="journey-head">
-    <h2>BookKeeper follow-up</h2>
+    <h2>Collections</h2>
     <a href="<?= e(url('/collections')) ?>">All collections</a>
   </div>
   <div class="form-actions">
@@ -72,20 +64,12 @@ $shortcuts = array_values(array_filter([
     }; ?>
     <a class="po-task" href="<?= e(url('/orders/' . $task['id'])) ?>">
       <span class="po-number"><?= e($task['po_number']) ?></span>
-      <span><b><?= e($task['customer_name']) ?></b><small><?= e($task['order_number']) ?> · Due <?= e(substr($task['delivery_date'], 0, 10)) ?></small></span>
+      <span><b><?= e($task['customer_name']) ?></b><small><?= e($task['order_number']) ?> · Due <?= e(fmt_date($task['delivery_date'])) ?></small></span>
       <strong><?= e($action) ?> →</strong>
     </a>
   <?php endforeach; ?>
 </div>
 <?php endif; ?>
-<?php if ($shortcuts): ?>
-<div class="shortcuts">
-  <?php foreach ($shortcuts as [$label, $sub, $path, $ico, $tone]): ?>
-    <a class="shortcut" href="<?= e(url($path)) ?>"><span class="ico ico-<?= e($tone) ?>"><?= icon($ico) ?></span><span><b><?= e($label) ?></b><small class="muted"><?= e($sub) ?></small></span></a>
-  <?php endforeach; ?>
-</div>
-<?php endif; ?>
-
 <h2>Today’s priorities</h2>
 <div class="card flush">
 <?php if ($todo): ?>
@@ -107,13 +91,6 @@ $shortcuts = array_values(array_filter([
 <p class="muted">These are suggestions worked out from your orders, stock, machines and quality sheets. Nothing is ordered or sent until a person does it.</p>
 
 <?php if ($kpi): ?>
-<div class="stats">
-  <?= $stat('Metres made today', fmt_num($kpi['meters_today'], 0) . ' m', (int) $kpi['machines_running'] . ' machines running', '/shop-floor', true) ?>
-  <?= $stat('Sales this month', '₹' . fmt_num($kpi['sales_this_month']), (int) $kpi['open_orders'] . ' open orders', can('Accounts') ? '/books' : null) ?>
-  <?= $stat('In production', (string) (int) $kpi['orders_in_production'], 'orders on the floor now', '/orders?status=IN_PRODUCTION') ?>
-  <?= $stat('Needs attention', (string) ((int) $kpi['overdue_orders'] + (int) $kpi['low_stock_items'] + (int) $kpi['qc_pending']), 'overdue, low stock and QC waiting', null) ?>
-</div>
-
 <h2>Factory overview</h2>
 <div class="tiles">
   <?= $tile('Open orders', (int) $kpi['open_orders'], '/orders') ?>
@@ -147,4 +124,13 @@ $shortcuts = array_values(array_filter([
 <p><a href="<?= e(url('/notifications')) ?>">All notifications</a></p>
 <?php endif; ?>
 
-<p class="muted">Use the search box at the top to find an order, customer, item, invoice or batch.<?php if (!empty($user['last_login_at'])): ?> Last sign-in: <?= e($user['last_login_at']) ?>.<?php endif; ?></p>
+<details class="record-group"><summary>Quick actions</summary>
+<?php if ($shortcuts): ?>
+<div class="shortcuts">
+  <?php foreach ($shortcuts as [$label, $sub, $path, $ico, $tone]): ?>
+    <a class="shortcut" href="<?= e(url($path)) ?>"><span class="ico ico-<?= e($tone) ?>"><?= icon($ico) ?></span><span><b><?= e($label) ?></b><small class="muted"><?= e($sub) ?></small></span></a>
+  <?php endforeach; ?>
+</div>
+<?php endif; ?>
+
+</details>

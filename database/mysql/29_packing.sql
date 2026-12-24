@@ -22,9 +22,14 @@ CREATE TABLE IF NOT EXISTS packing_slips (
 CREATE OR REPLACE VIEW v_pack_cartons AS
 SELECT w.sales_order_id,w.fg_item_id AS item_id,p.serial,p.job_id,p.batch_id,p.printed_ref,p.metres,p.weight_kg,
  b.batch_number,x.checked_by,x.checked_at,x.checked_m,x.checked_kg,x.disposition,x.label_id,c.carton_code,
- c.delivery_note_id,c.scanned,u.name AS checker
+ c.delivery_note_id,c.scanned,u.name AS checker,
+ CASE WHEN x.label_id IS NOT NULL OR x.disposition='KEEP' THEN x.disposition
+      WHEN q.verdict='PASS' AND p.metres<=COALESCE(cs.max_m,900) THEN 'PACK' END AS effective,
+ p.metres>COALESCE(cs.max_m,900) AS oversize
 FROM production_cartons p JOIN job_cards j ON j.id=p.job_id JOIN work_orders w ON w.id=j.work_order_id
 JOIN batches b ON b.id=p.batch_id AND b.batch_number=w.fg_batch_number AND b.item_id=w.fg_item_id
+LEFT JOIN v_qc_batches q ON q.batch_id=p.batch_id AND q.wo_id=w.id
+LEFT JOIN carton_standards cs ON cs.product_id=w.fg_item_id
 LEFT JOIN packing_checks x ON x.serial=p.serial LEFT JOIN carton_labels c ON c.id=x.label_id
 LEFT JOIN users u ON u.id=x.checked_by WHERE p.void_at IS NULL;
 
@@ -35,9 +40,9 @@ SELECT q.sales_order_id,q.batch_id,q.batch_number,q.item_id,q.wo_id,q.work_order
  COALESCE(t.ready_count,0) AS ready_count,COALESCE(t.ready_m,0) AS ready_m,COALESCE(t.ready_kg,0) AS ready_kg,
  COALESCE(t.kept_m,0) AS kept_m, q.physical_stock-q.packed_stock-COALESCE(t.boxed_m,0) AS loose_m
 FROM v_qc_batches q LEFT JOIN (
- SELECT batch_id,COUNT(*) AS boxes,SUM(metres) AS boxed_m,SUM(disposition IS NULL) AS unchecked,SUM(IF(disposition IS NULL,metres,0)) AS unchecked_m,
- SUM(IF(disposition='PACK',1,0)) AS ready_count,SUM(IF(disposition='PACK',metres,0)) AS ready_m,
- SUM(IF(disposition='PACK',weight_kg,0)) AS ready_kg,SUM(IF(disposition='KEEP',metres,0)) AS kept_m
+ SELECT batch_id,COUNT(*) AS boxes,SUM(metres) AS boxed_m,SUM(effective IS NULL) AS unchecked,SUM(IF(effective IS NULL,metres,0)) AS unchecked_m,
+ SUM(IF(effective='PACK',1,0)) AS ready_count,SUM(IF(effective='PACK',metres,0)) AS ready_m,
+ SUM(IF(effective='PACK',weight_kg,0)) AS ready_kg,SUM(IF(effective='KEEP',metres,0)) AS kept_m
  FROM v_pack_cartons WHERE label_id IS NULL GROUP BY batch_id
 ) t ON t.batch_id=q.batch_id WHERE q.sales_order_id IS NOT NULL AND q.verdict<>'SCRAP';
 
@@ -94,7 +99,7 @@ BEGIN
  SELECT * FROM v_pack_lines WHERE sales_order_id=p_order ORDER BY code;
  SELECT * FROM v_pack_batches WHERE sales_order_id=p_order ORDER BY batch_number;
  SELECT c.* FROM v_pack_cartons c JOIN v_pack_batches b ON b.batch_id=c.batch_id
- WHERE c.sales_order_id=p_order ORDER BY c.label_id IS NOT NULL,c.disposition IS NOT NULL,c.serial LIMIT 101 OFFSET p_offset;
+ WHERE c.sales_order_id=p_order ORDER BY c.label_id IS NOT NULL,c.effective IS NOT NULL,c.effective='PACK',c.serial LIMIT 101 OFFSET p_offset;
  SELECT j.job_card_id,j.workstation_code,j.good_qty,j.fg_batch_number,j.fg_name,j.boxed,j.status,j.cartons_locked
  FROM v_run_summary j WHERE j.sales_order_id=p_order ORDER BY j.workstation_code;
  SELECT n.id,n.dn_number,n.status,p.carton_count,p.metres,p.weight_kg,p.leftover_m,p.storage_note,p.split_reason,
@@ -134,7 +139,9 @@ BEGIN
  SELECT batch_id,metres,weight_kg,disposition INTO v_batch,v_m,v_kg,v_existing FROM v_pack_cartons
  WHERE serial=v_pc AND sales_order_id=p_order AND label_id IS NULL FOR UPDATE;
  IF v_batch IS NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Serial is missing, voided, already packed or belongs to another order.'; END IF;
- IF p_action='DEFER' AND v_existing='PACK' THEN
+ IF p_action='DEFER' AND v_existing IS NULL THEN
+   INSERT INTO packing_checks(serial,disposition,checked_m,checked_kg,checked_by) VALUES(v_pc,'KEEP',v_m,v_kg,p_actor);
+ ELSEIF p_action='DEFER' AND v_existing='PACK' THEN
    UPDATE packing_checks SET disposition='KEEP' WHERE serial=v_pc AND label_id IS NULL;
  ELSEIF p_action='INCLUDE' AND v_existing='KEEP' THEN
    CALL sp_dispatch_check_batch(p_order,v_batch,v_m,1);
@@ -157,7 +164,7 @@ BEGIN
    IF p_action='PACK' THEN
      CALL sp_dispatch_check_batch(p_order,v_batch,v_m,1);
      IF NOT EXISTS(SELECT 1 FROM v_pack_lines l JOIN batches b ON b.item_id=l.item_id
-       WHERE l.sales_order_id=p_order AND b.id=v_batch AND l.remaining_m>=v_m) THEN
+       WHERE l.sales_order_id=p_order AND b.id=v_batch AND l.remaining_m>=0) THEN
        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='This carton exceeds the remaining product quantity. Set it aside or correct the carton.';
      END IF;
    END IF;
@@ -196,7 +203,7 @@ BEGIN
  DECLARE v_balances JSON; DECLARE v_created INT DEFAULT 0;
  DECLARE boxes CURSOR FOR SELECT c.serial,c.batch_id,c.metres FROM v_pack_cartons c
    JOIN v_pack_batches b ON b.batch_id=c.batch_id
-   WHERE c.sales_order_id=p_order AND c.disposition='PACK' AND c.label_id IS NULL ORDER BY c.batch_id,c.serial;
+   WHERE c.sales_order_id=p_order AND c.effective='PACK' AND c.label_id IS NULL ORDER BY c.batch_id,c.serial;
  DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
  SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
  START TRANSACTION;
@@ -205,6 +212,9 @@ BEGIN
  SELECT SUM(ready_count),SUM(ready_m),SUM(ready_kg),SUM(loose_m+kept_m+unchecked_m),
    JSON_ARRAYAGG(JSON_OBJECT('batch',batch_number,'loose',loose_m,'kept',kept_m,'unchecked',unchecked_m,'packed',ready_m,'qc',report_number))
  INTO v_n,v_m,v_kg,v_left,v_balances FROM v_pack_batches WHERE sales_order_id=p_order;
+ IF COALESCE(v_n,0)=0 AND EXISTS(SELECT 1 FROM v_pack_batches WHERE sales_order_id=p_order AND verdict<>'PASS') THEN
+   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='QC must pass this batch before dispatch.';
+ END IF;
  IF COALESCE(v_n,0)=0 OR NOT (p_count <=> v_n) THEN
    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Physical carton count must match the verified cartons to ship.';
  END IF;
@@ -226,6 +236,11 @@ BEGIN
  IF v_left>0 AND p_storage IS NULL THEN
    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Record where the remaining production is being stored.';
  END IF;
+ -- Only materialise automatic selections at shipment time. Until this point a
+ -- hold, void or additional output immediately removes the affected readiness.
+ INSERT INTO packing_checks(serial,disposition,checked_m,checked_kg,checked_by)
+ SELECT serial,'PACK',metres,weight_kg,p_actor FROM v_pack_cartons
+ WHERE sales_order_id=p_order AND label_id IS NULL AND disposition IS NULL AND effective='PACK';
  CALL sp_next_doc_no('DN',v_dn);
  SET p_note=UUID();
  INSERT INTO delivery_notes(id,dn_number,sales_order_id,customer_name,status)

@@ -20,13 +20,22 @@ final class OrderController extends Controller
     {
         $status = (string) ($_GET['status'] ?? '');
         $statuses = ['DRAFT', 'PROFORMA_SENT', 'PENDING_APPROVAL', 'PO_APPROVED', 'PLANNED', 'CONFIRMED', 'IN_PRODUCTION', 'READY_TO_DISPATCH', 'DISPATCH_PREP', 'DISPATCHED', 'COMPLETED', 'CANCELLED'];
+        if (can('SalesOrders','delete')) $statuses[] = 'ARCHIVE';
         $status = in_array($status, $statuses, true) ? $status : null;
         $this->render('orders/index', [
             'title'    => 'Sales orders',
-            'orders'   => Db::rows('sp_order_list', [$this->uid(), $status]),
+            'orders'   => array_values(array_filter(Db::rows('sp_order_list', [$this->uid(), $status]), static fn($row) => ($_GET['booked'] ?? '') !== 'today' || (substr($row['transaction_date'],0,10) === date('Y-m-d') && !in_array($row['status'],['DRAFT','CANCELLED','PROFORMA_SENT'],true)))),
             'status'   => $status,
             'statuses' => $statuses,
         ]);
+    }
+
+    public function training(array $p): void
+    {
+        $hide = $this->str('action') === 'archive';
+        Db::call('sp_training_order',[$this->uid(),$p['id'],(int)$hide,$this->nul('reason')]);
+        Flash::success($hide ? 'Test order archived.' : 'Test order restored.');
+        redirect('/orders'.($hide ? '?status=ARCHIVE' : '/'.$p['id']));
     }
 
     public function upload(): void
@@ -336,8 +345,8 @@ final class OrderController extends Controller
         }
         $out = [];
         foreach ($lines as $l) {
-            if ($l['item_id'] === '' || !is_numeric($l['qty']) || (float) $l['qty'] <= 0 || !is_numeric($l['rate']) || (float) $l['rate'] < 0) {
-                throw new AppError('Every line needs an item, a quantity above zero and a rate.');
+            if ($l['item_id'] === '' || !is_numeric($l['qty']) || (float) $l['qty'] <= 0 || !is_numeric($l['rate']) || (float) $l['rate'] <= 0) {
+                throw new AppError('Every line needs an item, a quantity and rate above zero.');
             }
             $out[] = ['itemId' => $l['item_id'], 'qty' => (float) $l['qty'], 'rate' => (float) $l['rate']];
         }

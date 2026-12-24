@@ -11,9 +11,28 @@ $modes = App\Controllers\PaymentController::MODES; ?>
   <?php foreach ($payments as $p): ?>
     <tr>
       <td id="payment-<?= e($p['id']) ?>"><?= e($p['payment_number']) ?></td>
-      <td><?= e(substr((string) $p['payment_date'], 0, 10)) ?></td>
+      <td><?= e(fmt_date($p['payment_date'])) ?></td>
       <td><?= e($p['party_name']) ?> <small class="muted"><?= $p['party_type'] === 'CUSTOMER' ? 'in' : 'out' ?></small></td>
-      <td><?= e($p['sales_invoice_number'] ?: $p['purchase_invoice_number'] ?: 'On account') ?></td>
+      <td>
+        <?= e($p['sales_invoice_number'] ?: $p['purchase_invoice_number'] ?: $p['allocations'] ?: 'On account') ?>
+        <?php if ($p['remaining']>0): $choices=$open[$p['customer_id'] ?: $p['supplier_id']] ?? []; ?>
+          <br><strong>Advance ₹<?= fmt_num($p['remaining']) ?></strong>
+          <?php if ($choices && can('Accounts','update')): ?>
+            <details><summary>Apply advance</summary>
+              <form method="post" action="<?= e(url('/payments/'.$p['id'].'/apply')) ?>">
+                <?= App\Core\Csrf::field() ?>
+                <label>Open invoice
+                  <select name="invoice_id" required>
+                    <option value="">Choose…</option>
+                    <?php foreach ($choices as $id=>$label): ?><option value="<?= e($id) ?>"><?= e($label) ?></option><?php endforeach; ?>
+                  </select>
+                </label>
+                <button class="btn">Apply up to the balance</button>
+              </form>
+            </details>
+          <?php endif; ?>
+        <?php endif; ?>
+      </td>
       <td><?= e($modes[$p['mode_of_payment']] ?? $p['mode_of_payment']) ?></td>
       <td><?= e($p['reference_number']) ?></td>
       <td><?= status_pill($p['status']) ?></td>

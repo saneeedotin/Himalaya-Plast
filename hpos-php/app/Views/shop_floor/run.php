@@ -6,7 +6,7 @@ $back = $store ? $stockPath : $runPath;
 $scheduled = !empty($job['line_id']);
 $active = $job['status']==='ACTIVE';
 $complete = $job['status']==='COMPLETED';
-$left = round((float)$job['good_qty'] - (float)$job['boxed'],3);
+$left = round((float)$job['good_qty'] - (float)$job['boxed'] - (float)$job['retained'],3);
 $remaining = max(0,round((float)$job['planned_qty'] - (float)$job['produced_qty'],3));
 $number = static fn($v) => trim_zeros(fmt_num($v,3));
 $canMove = can('Stock','create');
@@ -36,8 +36,8 @@ $csrf = App\Core\Csrf::field();
     <div><dt>Run output</dt><dd><?= $number($job['good_qty']) ?> m</dd></div>
     <div><dt>Scrap</dt><dd><?= $number($job['scrap_qty']) ?> kg</dd></div>
     <?php if (!$store): ?>
-      <div><dt>Cartons</dt><dd><?= (int)$job['cartons'] ?> · <?= $number($job['weight_kg']) ?> kg</dd></div>
-      <?php if (!$job['cartons_locked']): ?><div><dt>Unboxed</dt><dd><?= $number($left) ?> m</dd></div><?php endif; ?>
+      <div><dt>Cartons</dt><dd data-carton-count="<?= (int)$job['cartons'] ?>" data-weight="<?= e($job['weight_kg']) ?>"><?= (int)$job['cartons'] ?> · <?= $number($job['weight_kg']) ?> kg</dd></div>
+      <?php if (!$job['cartons_locked']): ?><div><dt>Unboxed</dt><dd data-unboxed><?= $number($left) ?> m</dd></div><?php endif; ?>
     <?php endif; ?>
   </dl>
   <?php if (!$store): ?>
@@ -45,7 +45,7 @@ $csrf = App\Core\Csrf::field();
       <?php if ($scheduled): ?><a class="btn" href="#materials">Materials<?= $job['missing'] ? ' · '.(int)$job['missing'].' to issue' : '' ?></a><?php endif; ?>
       <a class="btn" href="<?= e(url("/job-cards/$id/checklist")) ?>">Checklist <?= (int)$job['steps'] ?>/8</a>
       <a class="btn" href="#cartons">Cartons</a>
-      <?php if ($job['sales_order_id'] && can('Dispatch')): ?><a class="btn" href="<?= e(url('/packing/'.$job['sales_order_id'])) ?>">Verify packing</a><?php endif; ?>
+      <?php if ($job['sales_order_id'] && can('Dispatch')): ?><a class="btn" href="<?= e(url('/packing/'.$job['sales_order_id'])) ?>">Dispatch readiness</a><?php endif; ?>
       <?php if (!$scheduled && can('Stock')): ?><a class="btn" href="<?= e(url('/machine-stock?machine='.$job['workstation_id'].'#general-issue')) ?>">Machine stock</a><?php endif; ?>
       <?php if (can('Production','update') && !$complete && (!$active || !$scheduled || !$remaining)): ?>
         <form method="post" action="<?= e(url("/job-cards/$id/status")) ?>" data-confirm="<?= $active ? 'Complete this production run?' : 'Start this job on the displayed machine?' ?>">
@@ -56,6 +56,9 @@ $csrf = App\Core\Csrf::field();
       <?php endif; ?>
       <?php if ($job['batch_id'] && can('QC','create')): ?><a class="btn" href="<?= e(url('/quality/new?batch='.rawurlencode($job['fg_batch_number']))) ?>">Inspect batch</a><?php endif; ?>
     </div>
+    <?php if ($active && !$remaining && $left>0): ?>
+      <p role="alert" data-unboxed-warning><a href="#cartons">Box or store the unboxed metres</a> before completing this run.</p>
+    <?php endif; ?>
     <?php if (!$complete && !can('Production','update')): ?>
       <p class="muted"><?= $active ? 'A production supervisor can complete the run.' : 'A production supervisor starts the machine after setup.' ?></p>
     <?php endif; ?>
@@ -155,31 +158,68 @@ $csrf = App\Core\Csrf::field();
 
 <?php if (!$store): ?>
 <section class="card" id="cartons">
-  <div class="journey-head"><h2>Production cartons</h2><?= pill($number($job['boxed']).' m boxed','neutral') ?></div>
-  <p class="muted">Each carton gets a unique HPOS serial. Cartons still need QC and packing verification before dispatch.</p>
+  <div class="journey-head"><h2>Production cartons</h2><strong data-boxed="<?= e($job['boxed']) ?>"><?= $number($job['boxed']) ?> m boxed</strong></div>
+  <?php foreach ($retained as $lot): ?>
+    <div class="run-line">
+      <strong><?= e(ucfirst(strtolower($lot['kind'])).' · '.$number($lot['metres']).' m') ?></strong>
+      <span><?= e($lot['location'].' · '.fmt_dt($lot['stored_at'])) ?></span>
+      <?php if (!$job['cartons_locked'] && can('Production','update')): ?>
+        <form method="post" action="<?= e(url("/job-cards/$id/retained")) ?>">
+          <?= $csrf ?><input type="hidden" name="revision" value="<?= (int)$job['revision'] ?>">
+          <button class="btn" name="release" value="<?= (int)$lot['id'] ?>">Return for boxing</button>
+        </form>
+      <?php endif; ?>
+    </div>
+  <?php endforeach; ?>
   <?php if ($job['cartons_locked']): ?>
     <p>This batch is closed for production carton changes. See the order for dispatch records.</p>
   <?php elseif (!$job['batch_id'] || (float)$job['good_qty']===0.0): ?>
     <p>Record good metres to create the batch and add cartons.</p>
   <?php elseif ($canLog && $left>0): ?>
     <?php
-      $length = $previousBox ? trim_zeros(min($left,(float)$previousBox['metres'])) : '';
+      $cap = (float)($job['max_m'] ?? 900);
+      $standard = (float)($job['max_m'] ?? $previousBox['metres'] ?? 0);
+      $weight = $job['standard_kg'] ?? $previousBox['weight_kg'] ?? '';
+      $length = $standard && $standard<=$cap ? trim_zeros(min($left,$standard)) : '';
       $next = '';
       if (preg_match('/^(.*?)([0-9]{1,12})$/D', $previousBox['printed_ref'] ?? '', $match) && !preg_match('/[0-9]$/D',$match[1])) {
           $next = $match[1].str_pad((string)((int)$match[2]+1),strlen($match[2]),'0',STR_PAD_LEFT);
           if (mb_strlen($next)>60) $next='';
       }
     ?>
-    <p class="hint">Check the suggested length and printed number against this carton. Enter its measured weight. Leave the printed number blank to use only the automatic HPOS serial.</p>
-    <form method="post" class="run-form" action="<?= e(url("/job-cards/$id/cartons")) ?>">
+    <?php if (!$job['uses_packaging']): ?>
+      <p class="alert alert-warn">No packaging assigned. Boxes will not be deducted.
+        <?php if (can('Items','update')): ?><a href="<?= e(url('/items/'.$job['fg_item_id'].'#packaging')) ?>">Set up packaging</a><?php endif; ?>
+      </p>
+    <?php endif; ?>
+    <p class="hint">HPOS assigns the serial. Confirm or correct the suggested values against the carton. Maximum <?= $number($cap) ?> m.</p>
+    <form method="post" class="run-form" action="<?= e(url("/job-cards/$id/cartons")) ?>"
+          data-add-carton data-cap="<?= e($cap) ?>" data-length="<?= e($standard) ?>" data-kg="<?= e($weight) ?>">
       <?= $csrf ?><input type="hidden" name="revision" value="<?= (int)$job['revision'] ?>">
       <div><?= field('printed','Printed serial (optional)',$next,['maxlength'=>60]) ?></div>
-      <div><?= field('metres','Length (m)',$length,$decimal+['max'=>$left]) ?></div>
-      <div><?= field('weight','Weight (kg)','',$decimal+['max'=>'999999999.999']) ?></div>
+      <div><?= field('metres','Length (m)',$length,$decimal+['max'=>min($left,$cap)]) ?></div>
+      <div><?= field('weight','Weight (kg)',$length==$standard ? trim_zeros($weight) : '',$decimal+['max'=>'999999999.999']) ?></div>
       <button class="btn btn-primary">Add carton</button>
     </form>
-  <?php elseif ($left<=0): ?><p>All recorded metres are assigned to cartons.</p><?php endif; ?>
+    <p role="status" aria-live="polite" data-carton-message></p>
+    <a data-refresh-cartons hidden href="<?= e(url($runPath.'?page=1#cartons')) ?>">View all cartons and corrections</a>
+    <script src="<?= e(asset('js/cartons.js')) ?>" defer></script>
+  <?php elseif ($left<=0): ?><p>All recorded metres are boxed or stored.</p><?php endif; ?>
+  <?php if (!$job['cartons_locked'] && $left>0 && can('Production','update')): ?>
+    <details data-retain>
+      <summary>Store surplus or a remnant</summary>
+      <p class="hint">Keep these metres in the original batch until they return for boxing. This does not add stock.</p>
+      <form class="run-form" method="post" action="<?= e(url("/job-cards/$id/retained")) ?>">
+        <?= $csrf ?><input type="hidden" name="revision" value="<?= (int)$job['revision'] ?>">
+        <label>Type<select name="kind"><option value="REMNANT">Remnant</option><option value="SURPLUS">Surplus</option></select></label>
+        <div><?= field('stored_m','Metres to store',trim_zeros($left),$decimal+['max'=>$left]) ?></div>
+        <div><?= field('location','Storage location','',['required'=>true,'maxlength'=>150]) ?></div>
+        <button class="btn">Record storage</button>
+      </form>
+    </details>
+  <?php endif; ?>
   <?php if ($serial): ?><a class="btn" href="<?= e(url($runPath.'#cartons')) ?>">All cartons on this run</a><?php endif; ?>
+  <div data-carton-history>
   <?= register_pages($runPath,$page,$boxes,'#cartons') ?>
   <?php foreach (array_slice($boxes,0,100) as $b): ?>
     <div class="run-line" id="<?= e($b['serial']) ?>">
@@ -199,26 +239,27 @@ $csrf = App\Core\Csrf::field();
       <?php endif; ?>
     </div>
   <?php endforeach; ?>
+  </div>
 </section>
 <?php endif; ?>
 
 <?php if ($entries): ?>
-<section class="card">
-  <h2>Production log</h2>
+<details class="card">
+  <summary>Production log</summary>
   <?php foreach ($entries as $r): ?>
     <div class="run-line"><span><?= e(fmt_dt($r['logged_at'])) ?></span>
     <b><?= $number($r['amount']).($r['kind']==='METERS' ? ' m good' : ' kg scrap') ?></b><span><?= e($r['name']) ?></span></div>
   <?php endforeach; ?>
-</section>
+</details>
 <?php endif; ?>
 <?php if ($moves): ?>
-<section class="card">
-  <h2>Material movements</h2>
+<details class="card">
+  <summary>Material movements</summary>
   <?php foreach ($moves as $m): ?>
     <div class="run-line">
       <div><?= e($m['code'].' · '.($m['batch_number'] ?: 'Unbatched stock')) ?><small><?= e(fmt_dt($m['created_at']).' · '.$m['by_name']) ?></small></div>
       <strong><?= e(ucfirst(strtolower($m['kind'])).' · '.$number($m['qty']).' '.$m['uom']) ?></strong>
     </div>
   <?php endforeach; ?>
-</section>
+</details>
 <?php endif; ?>

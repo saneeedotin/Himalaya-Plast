@@ -1,17 +1,18 @@
 <?php /** @var array $inv @var list<array> $lines @var array<string,string> $settings */
-$company = $settings['company_name'] ?? 'Himalaya Plast';
-$gstin = $settings['company_gstin'] ?? '';
+$company = $inv['seller'] ?? $settings['company_name'] ?? 'Himalaya Plast';
+$gstin = $inv['seller_gstin'] ?? $settings['company_gstin'] ?? '';
 $inter = (float) $inv['igst_amount'] > 0; ?>
 <div class="no-print"><p><button class="btn btn-primary" type="button" data-print>Print or save as PDF</button> <a href="<?= e(url('/invoices/' . $inv['id'])) ?>">Back</a></p></div>
 <article class="paper">
   <header class="paper-head">
-    <div><h1><?= e($company) ?></h1><?php if ($gstin): ?><p>GSTIN: <?= e($gstin) ?></p><?php else: ?><p class="muted no-print">Set the company GSTIN in Settings before issuing invoices.</p><?php endif; ?></div>
+    <div><h1><?= e($company) ?></h1><?= e($inv['seller_address'] ?? $settings['company_address'] ?? '') ?><?php if ($gstin): ?><p>GSTIN: <?= e($gstin) ?></p><?php else: ?><p class="muted no-print">Set the company GSTIN in Settings before issuing invoices.</p><?php endif; ?></div>
     <div class="paper-title"><strong><?= $inv['status'] === 'DRAFT' ? 'DRAFT INVOICE' : 'TAX INVOICE' ?></strong><br><?= e($inv['invoice_number']) ?></div>
   </header>
   <dl class="facts">
-    <div><dt>Bill to</dt><dd><?= e($inv['customer_name']) ?><br><?= e($inv['customer_gstin'] ? 'GSTIN: ' . $inv['customer_gstin'] : 'Unregistered') ?></dd></div>
-    <div><dt>Invoice date</dt><dd><?= e(substr((string) $inv['invoice_date'], 0, 10)) ?></dd></div>
-    <div><dt>Due date</dt><dd><?= e(substr((string) $inv['due_date'], 0, 10)) ?></dd></div>
+    <div><dt>Bill to</dt><dd><?= e($inv['customer_name']) ?><br><?= e($inv['buyer_address'] ?? '') ?><br><?= e($inv['customer_gstin'] ? 'GSTIN: ' . $inv['customer_gstin'] : 'Unregistered') ?></dd></div>
+    <?php if (!empty($inv['place_state'])): ?><div><dt>Place of supply · state</dt><dd><?= e($inv['place_state']) ?></dd></div><?php endif; ?>
+    <div><dt>Invoice date</dt><dd><?= e(fmt_date($inv['invoice_date'])) ?></dd></div>
+    <div><dt>Due date</dt><dd><?= e(fmt_date($inv['due_date'])) ?></dd></div>
     <?php if ($inv['order_number']): ?><div><dt>Order</dt><dd><?= e($inv['order_number']) ?></dd></div><?php endif; ?>
     <?php if ($inv['dn_number']): ?><div><dt>Delivery note</dt><dd><?= e($inv['dn_number']) ?></dd></div><?php endif; ?>
     <?php if ($inv['irn']): ?><div><dt>IRN</dt><dd><?= e($inv['irn']) ?></dd></div><?php endif; ?>

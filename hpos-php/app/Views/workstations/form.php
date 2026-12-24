@@ -7,7 +7,7 @@ $isNew = $ws === null; ?>
     <?= App\Core\Csrf::field() ?>
     <?= field('code', 'Code', $row['code'] ?? '', ['required' => true, 'maxlength' => 40]) ?>
     <?= field('name', 'Name', $row['name'] ?? '', ['required' => true, 'maxlength' => 190]) ?>
-    <?= field('hourly_rate', 'Hourly rate', $row['hourly_rate'] ?? '', ['type' => 'number', 'step' => '0.01', 'min' => '0']) ?>
+    <?= field('hourly_rate', 'Hourly rate (₹)', ($row['hourly_rate'] ?? 0)>0 ? $row['hourly_rate'] : '', ['type' => 'number', 'step' => '0.01', 'min' => '0.01', 'hint' => 'Enter the cost per hour. Leave blank if unknown.']) ?>
     <?= select_field('status', 'Status', $row['status'] ?? 'IDLE', App\Controllers\WorkstationController::STATUSES) ?>
     <div class="form-actions">
       <button class="btn btn-primary" type="submit">Save</button>

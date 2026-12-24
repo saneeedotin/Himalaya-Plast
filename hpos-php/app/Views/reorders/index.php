@@ -19,10 +19,10 @@
     <tr>
       <td><a href="<?= e(url('/customers/' . $r['customer_id'])) ?>"><?= e($r['name']) ?></a><?= $r['phone'] ? ' <span class="muted">' . e($r['phone']) . '</span>' : '' ?></td>
       <td><?= reorder_pill($r['reorder_status']) ?></td>
-      <td><?= e(substr((string) $r['last_order'], 0, 10)) ?></td>
+      <td><?= e(fmt_date($r['last_order'])) ?></td>
       <td class="num"><?= $r['usual_gap_days'] !== null ? e(trim_zeros($r['usual_gap_days'])) . ' d' : '-' ?></td>
       <td class="num"><?= (int) $r['days_since_last'] ?></td>
-      <td><?= e($r['expected_next'] ? substr((string) $r['expected_next'], 0, 10) : '-') ?></td>
+      <td><?= e($r['expected_next'] ? fmt_date($r['expected_next']) : '-') ?></td>
       <td class="num"><?= (int) $r['order_count'] ?></td>
       <td class="num"><?= e(fmt_num($r['lifetime_value'], 0)) ?></td>
     </tr>

@@ -52,6 +52,8 @@ try {
 
   # alerts: low stock, QC waiting, overdue receivable; produced by the cron job
   $r = Post $s '/quality/new' '/quality' @(@('batch_number', "BATCH-RM-BAG-$tag-1"), @('status', 'PENDING'), @('sample_size', '5'))
+  Ok 'empty material hold refused' ($r.StatusCode -eq 422)
+  $r = Post $s '/quality/new' '/quality' @(@('batch_number', "BATCH-RM-BAG-$tag-1"), @('status', 'PENDING'), @('sample_size', '5'), @('param[]','Colour'), @('value[]','Off shade'), @('rework_notes','Check lot'))
   Ok 'a PENDING inspection is saved' ($r.StatusCode -eq 303)
   $old1 = (Get-FactoryTime).AddDays(-50).ToString('yyyy-MM-dd'); $old2 = (Get-FactoryTime).AddDays(-40).ToString('yyyy-MM-dd')
   $inv = New-InvoiceFixture $cust $null $old1 $old2

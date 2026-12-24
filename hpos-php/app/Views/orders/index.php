@@ -1,6 +1,6 @@
 <?php /** @var list<array> $orders @var ?string $status @var list<string> $statuses */ ?>
 <div class="page-head">
-  <h1>Sales orders</h1>
+  <h1>Sales orders<?= ($_GET['booked'] ?? '')==='today' ? ' · Booked today' : '' ?></h1>
   <?php if (can('SalesOrders', 'create')): ?><div class="head-actions"><a class="btn" href="<?= e(url('/orders/new')) ?>">New order</a>
     <?php if (can('SalesOrders','update')): ?><a class="btn" href="<?= e(url('/orders/new?po=1')) ?>">Enter customer PO</a><?php endif; ?>
     <a class="btn btn-primary" href="<?= e(url('/customer-pos/new')) ?>">Upload customer PO</a></div><?php endif; ?>
@@ -20,11 +20,11 @@
       <td><a href="<?= e(url('/orders/' . $o['id'])) ?>"><?= e($o['order_number']) ?></a>
         <?php if (!empty($o['po_number'])): ?><br><small><?= e($o['po_number']) ?></small><?php endif; ?></td>
       <td><?= e($o['customer_name']) ?><small class="compact-order"><?= (int)$o['line_count'] === 1 ? '1 item' : (int)$o['line_count'] . ' items' ?> · ₹<?= e(fmt_num($o['total_amount'])) ?></small></td>
-      <td><?= status_pill($o['status']) ?></td>
-      <td><?= e(substr((string) $o['delivery_date'], 0, 10)) ?> <?= (int) $o['is_overdue'] === 1 ? pill('Overdue', 'fail') : '' ?>
+      <td><?= order_status_pill($o) ?></td>
+      <td><?= e(fmt_date($o['delivery_date'])) ?> <?= (int) $o['is_overdue'] === 1 ? pill('Overdue', 'fail') : '' ?>
         <?php
           $progress = [];
-          if ((float)$o['planned_qty'] > 0) $progress[] = trim_zeros($o['produced_qty']) . ' / ' . trim_zeros($o['planned_qty']) . ' m';
+          if ((float)$o['planned_qty'] > 0) $progress[] = trim_zeros(fmt_num($o['produced_qty'],3)) . ' / ' . trim_zeros(fmt_num($o['planned_qty'],3)) . ' m';
           if ((int)$o['cartons_total'] > 0) $progress[] = (int)$o['cartons_scanned'] . '/' . (int)$o['cartons_total'] . ' cartons';
           if ($progress): ?><small class="compact-order"><?= e(implode(' · ', $progress)) ?></small><?php endif; ?>
       </td>
@@ -41,7 +41,8 @@
         if (in_array($o['status'],['PO_APPROVED','PLANNED'],true) && can('WorkOrders','read')) {
             $extra .= '<a class="btn row-edit" href="' . e(url('/planning/orders/' . $o['id'])) . '">' . ($o['status']==='PLANNED' ? 'Edit plan' : 'Plan') . '</a>';
         }
-        echo row_actions($path, 'SalesOrders', $o['order_number'], $open, $canDelete, extra:$extra);
+        if ($o['archived']) echo '<a class="btn" href="'.e(url($path)).'">Review archive</a>';
+        else echo row_actions($path, 'SalesOrders', $o['order_number'], $open, $canDelete, extra:$extra);
         if ($review): ?>
           <dialog id="edit-po-<?= e($o['id']) ?>" class="edit-po">
             <h2>Edit <?= e($o['order_number']) ?></h2>

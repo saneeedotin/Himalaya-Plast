@@ -2,6 +2,15 @@
 USE hpos;
 SET NAMES utf8mb4;
 
+CREATE TABLE IF NOT EXISTS qc_capa (
+  release_id CHAR(36) PRIMARY KEY,
+  prior_id CHAR(36) NOT NULL,
+  corrective_action VARCHAR(500) NOT NULL,
+  preventive_action VARCHAR(500) NOT NULL,
+  FOREIGN KEY (release_id) REFERENCES quality_inspections(id),
+  FOREIGN KEY (prior_id) REFERENCES quality_inspections(id)
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS qc_decisions (
   report_id CHAR(36) PRIMARY KEY,
   batch_id CHAR(36) NOT NULL,
@@ -71,12 +80,15 @@ DROP PROCEDURE IF EXISTS sp_qc_batch $$
 CREATE PROCEDURE sp_qc_batch(IN p_actor CHAR(36),IN p_number VARCHAR(80))
 BEGIN
   CALL sp_require_permission(p_actor,'QC','read');
-  SELECT q.*,i.colour FROM v_qc_batches q JOIN items i ON i.id=q.item_id WHERE q.batch_number=p_number;
+  SELECT q.*,i.colour,EXISTS(SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id
+    WHERE ur.user_id=p_actor AND r.name IN ('Manager','Admin')) AS supervisor_access FROM v_qc_batches q JOIN items i ON i.id=q.item_id WHERE q.batch_number=p_number;
   SELECT j.job_card_id,j.workstation_code,j.die_code,j.good_qty,j.status FROM v_job_card_live j
     JOIN work_orders w ON w.id=j.work_order_id WHERE w.fg_batch_number=p_number AND j.good_qty>0 ORDER BY j.started_at DESC;
   SELECT c.serial,c.printed_ref,c.job_id,c.metres,c.weight_kg FROM production_cartons c JOIN batches b ON b.id=c.batch_id
     WHERE b.batch_number=p_number AND c.void_at IS NULL ORDER BY c.serial;
-  SELECT f.code,f.label,f.kind,f.unit,fn_qc_choices(f.code,f.label,f.choices,i.colour) AS choices,f.bad_values,s.min_value,s.max_value,s.target
+  SELECT f.code,f.label,f.kind,f.unit,fn_qc_choices(f.code,f.label,f.choices,i.colour,f.bad_values) AS choices,
+    fn_qc_colour_key(f.code,f.label,i.colour) AS colour_key,
+    IF(fn_qc_colour_key(f.code,f.label,i.colour) IS NULL,f.bad_values,COALESCE(NULLIF(f.bad_values,''),'NOT_OK')) AS bad_values,s.min_value,s.max_value,s.target
     FROM qc_fields f JOIN batches b ON b.batch_number=p_number JOIN items i ON i.id=b.item_id
     LEFT JOIN qc_specs s ON s.item_id=b.item_id AND s.parameter=f.code AND f.has_limits=1
     WHERE f.is_active=1 ORDER BY f.sort_no,f.code;
@@ -102,7 +114,8 @@ BEGIN
     EXISTS(SELECT 1 FROM v_released_work z WHERE z.work_order_id=w.work_order_id) AS scheduled,
     q.*,d.batch_id,COALESCE(d.carton_serial,x.carton_serial) AS carton_serial,d.measurements,d.previous_id,pc.printed_ref,s.sheet_number,
     s.id AS sheet_id,sr.sr_no,x.serial_no,x.supervisor,sr.is_void,w.work_order_number,w.workstation_code,o.order_number,o.id AS order_id,
-    old.report_number AS previous_number FROM quality_inspections q
+    old.report_number AS previous_number,capa.corrective_action,capa.preventive_action FROM quality_inspections q
+    LEFT JOIN qc_capa capa ON capa.release_id=q.id
     LEFT JOIN qc_decisions d ON d.report_id=q.id LEFT JOIN quality_inspections old ON old.id=d.previous_id
     LEFT JOIN qc_sheet_rows sr ON sr.id=d.sheet_row_id
     LEFT JOIN qc_reading_refs x ON x.row_id=sr.id
@@ -154,6 +167,21 @@ BEGIN
   COMMIT;
 END $$
 -- A single transaction binds the batch snapshot, measured limits and verdict.
+DROP PROCEDURE IF EXISTS sp_qc_release_check $$
+CREATE PROCEDURE sp_qc_release_check(IN actor_id CHAR(36),IN reason TEXT,IN actions JSON)
+BEGIN
+  IF NOT EXISTS(SELECT 1 FROM user_roles ur JOIN roles r ON r.id=ur.role_id
+    WHERE ur.user_id=actor_id AND r.name IN ('Manager','Admin')) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Only a QC supervisor (Manager with QC access or Admin) can release held material.';
+  END IF;
+  IF COALESCE(TRIM(reason),'')='' OR COALESCE(JSON_TYPE(actions->'$.corrective'),'')<>'STRING'
+    OR COALESCE(JSON_TYPE(actions->'$.preventive'),'')<>'STRING'
+    OR CHAR_LENGTH(TRIM(actions->>'$.corrective')) NOT BETWEEN 1 AND 500
+    OR CHAR_LENGTH(TRIM(actions->>'$.preventive')) NOT BETWEEN 1 AND 500 THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Give the supervisor release reason, corrective action and preventive action (CAPA).';
+  END IF;
+END $$
+
 DROP PROCEDURE IF EXISTS sp_qc_decide $$
 CREATE PROCEDURE sp_qc_decide(IN p_actor CHAR(36),IN p_batch CHAR(36),IN p_revision VARCHAR(100),
  IN p_job CHAR(36),IN p_carton VARCHAR(60),IN p_row CHAR(36),IN p_sample INT,IN p_readings JSON,
@@ -163,6 +191,7 @@ BEGIN
   DECLARE v_rev VARCHAR(100); DECLARE v_qty DECIMAL(16,3); DECLARE v_stock DECIMAL(23,3); DECLARE v_packed DECIMAL(23,3);
   DECLARE v_before VARCHAR(20); DECLARE v_state VARCHAR(16); DECLARE v_no VARCHAR(60);
   DECLARE v_time DATETIME(3); DECLARE v_last DATETIME(3); DECLARE v_finished DATETIME(3);
+  DECLARE v_capa JSON;
   DECLARE v_measure JSON; DECLARE v_data JSON; DECLARE v_bad INT; DECLARE v_count INT; DECLARE v_invalid INT;
   DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
   CALL sp_require_permission(p_actor,'QC','create');
@@ -193,6 +222,9 @@ BEGIN
     IF p_carton IS NOT NULL AND NOT EXISTS(SELECT 1 FROM production_cartons WHERE serial=p_carton AND
       job_id=p_job AND batch_id=p_batch AND void_at IS NULL FOR UPDATE) THEN
       SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Choose a current carton from this batch and run.';
+    END IF;
+    IF p_result='PASS' AND v_before IN ('PENDING','REWORK') THEN
+      SET v_capa=JSON_EXTRACT(p_readings,'$._capa');
     END IF;
     IF p_row IS NOT NULL THEN
       IF EXISTS(SELECT 1 FROM qc_reading_refs WHERE row_id=p_row AND carton_serial IS NOT NULL AND NOT (carton_serial <=> p_carton)) THEN
@@ -225,18 +257,25 @@ BEGIN
             WHEN kind='CHOICE' THEN IF(FIND_IN_SET(raw_value,REPLACE(bad_values,';',','))>0,1,0)
             ELSE 0 END AS bad
         FROM (
-          SELECT f.code,f.label,f.unit,f.kind,fn_qc_choices(f.code,f.label,f.choices,i.colour) AS choices,f.bad_values,s.min_value AS lo,s.max_value AS hi,
+          SELECT f.code,f.label,f.unit,f.kind,fn_qc_choices(f.code,f.label,f.choices,i.colour,f.bad_values) AS choices,
+            IF(fn_qc_colour_key(f.code,f.label,i.colour) IS NULL,f.bad_values,COALESCE(NULLIF(f.bad_values,''),'NOT_OK')) AS bad_values,s.min_value AS lo,s.max_value AS hi,
             NULLIF(TRIM(JSON_UNQUOTE(JSON_EXTRACT(p_readings,CONCAT('$."',f.code,'"')))),'') AS raw_value
           FROM qc_fields f JOIN items i ON i.id=v_item LEFT JOIN qc_specs s ON s.parameter=f.code AND s.item_id=v_item AND f.has_limits=1
           WHERE f.is_active=1
         ) v
       ) checked;
     IF v_invalid>0 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Check numeric readings and listed choices.'; END IF;
+    IF p_result='PENDING' AND COALESCE(v_count,0)=0 THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Record at least one measurement before a hold.';
+    END IF;
     IF p_result='PASS' THEN
       IF v_bad>0 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='An out-of-spec reading cannot be approved.'; END IF;
       IF v_count=0 OR v_count<>(SELECT COUNT(*) FROM qc_fields WHERE is_active=1) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Complete every active measurement before approval.';
       END IF;
+    END IF;
+    IF p_result='PASS' AND v_before IN ('PENDING','REWORK') THEN
+      CALL sp_qc_release_check(p_actor,p_note,v_capa);
     END IF;
     SET v_time=GREATEST(NOW(3),COALESCE(v_last+INTERVAL 1000 MICROSECOND,NOW(3)));
     CALL sp_next_doc_no('QC',v_no);
@@ -244,6 +283,9 @@ BEGIN
     INSERT INTO quality_inspections(id,report_number,job_card_id,batch_number,status,sample_size,inspector_name,
       inspector_id,inspected_at,rework_notes,qc_data,batch_output_qty)
       SELECT p_id,v_no,p_job,v_number,p_result,p_sample,name,p_actor,v_time,NULLIF(TRIM(p_note),''),v_data,v_qty FROM users WHERE id=p_actor;
+    IF v_capa IS NOT NULL THEN
+      INSERT INTO qc_capa VALUES(p_id,v_prev,TRIM(v_capa->>'$.corrective'),TRIM(v_capa->>'$.preventive'));
+    END IF;
     INSERT INTO qc_decisions VALUES(p_id,p_batch,p_carton,p_row,v_prev,COALESCE(v_measure,JSON_OBJECT()));
     IF v_state='RECHECK' THEN
       UPDATE qc_rework SET state='CLOSED',result_id=p_id WHERE report_id=v_prev;

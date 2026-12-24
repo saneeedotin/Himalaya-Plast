@@ -110,7 +110,7 @@ try {
   $r = Get-Page $s "/work-orders/$woId"
   Ok 'work order: produced 500, status In progress, batch assigned' ($r.Content -match '500.000' -and $r.Content -match 'In progress' -and $r.Content -match 'BATCH-FG-\d{4}-\d{5}')
   $r = Get-Page $s "/orders/$A"
-  Ok 'order detail: now In production with the job card listed' ($r.Content -match 'In production' -and $r.Content -match "WS$tag")
+  Ok 'order detail: full production awaits QC with the job card listed' ($r.Content -match 'QC pending' -and $r.Content -match "WS$tag")
   $r = Post $s "/work-orders/$woId" "/work-orders/$woId/delete" @()
   Ok 'work order with production cannot be deleted' ((Flash-Of (Get-Page $s "/work-orders/$woId").Content) -match 'already has production')
 
@@ -151,7 +151,10 @@ try {
   Post $s '/handovers' "/handovers/$hid/accept" @() | Out-Null
   Ok 'handover: accepting twice is refused' ((Flash-Of (Get-Page $s '/handovers').Content) -match 'already accepted')
 
-  # complete the job card, then the work order
+  # Complete only after all the output is accounted for.
+  Post $s "/work-orders/$woId" "/job-cards/$jc/status" @(@('status','COMPLETED'), @('back',"/work-orders/$woId")) | Out-Null
+  Ok 'unboxed metres stop completion' ((Flash-Of (Get-Page $s "/work-orders/$woId").Content) -match 'Unboxed')
+  Post $s "/job-cards/$jc/run" "/job-cards/$jc/cartons" @(@('revision','0'), @('metres','500'), @('weight','1.25')) | Out-Null
   $r = Post $s "/work-orders/$woId" "/job-cards/$jc/status" @(@('status', 'COMPLETED'), @('back', "/work-orders/$woId"))
   Ok 'job card: completed' ($r.StatusCode -eq 303 -and (Get-Page $s "/work-orders/$woId").Content -match 'Completed')
   $r = Post $s "/work-orders/$woId" "/work-orders/$woId" @(@('status', 'COMPLETED'), @('planned_qty', '500'))

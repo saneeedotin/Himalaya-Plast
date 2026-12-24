@@ -177,15 +177,26 @@ function trim_zeros(mixed $v): string
     return str_contains($s, '.') ? rtrim(rtrim($s, '0'), '.') : $s;
 }
 
+/** Display only. Forms, CSV and data attributes keep their ISO values. */
+function fmt_date(mixed $value): string
+{
+    $raw = substr((string)$value, 0, 10);
+    $date = DateTimeImmutable::createFromFormat('!Y-m-d', $raw);
+    return $date && $date->format('Y-m-d') === $raw ? $date->format('d M Y') : $raw;
+}
+
 /** Short date-time for tables. */
 function fmt_dt(mixed $v): string
 {
-    return $v ? substr((string) $v, 0, 16) : '';
+    return $v ? fmt_date($v) . substr((string)$v, 10, 6) : '';
 }
 
 function fmt_num(mixed $v, int $dp = 2): string
 {
-    return $v === null || $v === '' ? '' : number_format((float) $v, $dp);
+    if ($v === null || $v === '') return '';
+    $parts = explode('.', number_format((float)$v, $dp, '.', ''));
+    $parts[0] = preg_replace('/(\d)(?=(?:\d{2})*\d{3}$)/', '$1,', $parts[0]);
+    return implode('.', $parts);
 }
 
 /** First day of the financial year (1 April) that a date falls in; today by default. */
@@ -203,7 +214,7 @@ function drcr(mixed $signed, int $dp = 2): string
     if ($n === 0.0) {
         return number_format(0, $dp);
     }
-    return number_format(abs($n), $dp) . ($n > 0 ? ' Dr' : ' Cr');
+    return fmt_num(abs($n), $dp) . ($n > 0 ? ' Dr' : ' Cr');
 }
 
 /**
@@ -432,6 +443,14 @@ function qc_badge(string $status): string
         'SCRAP' => pill('Scrapped','fail'),
         default => status_pill($status),
     };
+}
+
+function order_status_pill(array $order): string
+{
+    if ($order['status']==='IN_PRODUCTION' && $order['planned_qty']>0 && $order['produced_qty'] >= $order['planned_qty']) {
+        return pill(empty($order['batches_released']) ? 'QC pending' : 'Dispatch pending', 'warn');
+    }
+    return status_pill($order['status']);
 }
 
 function status_pill(?string $status): string

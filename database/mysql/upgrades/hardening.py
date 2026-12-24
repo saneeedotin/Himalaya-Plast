@@ -25,12 +25,13 @@ def render(objects=OBJECTS):
         sql = next(ROOT.glob(f"{number:02}_*.sql")).read_text(encoding="utf-8")
         for name in names.split():
             kind = ("PROCEDURE" if name.startswith("sp_") else
+                    "TRIGGER" if name.startswith("trg_") else
                     "FUNCTION" if name.startswith("fn_") else
                     "OR REPLACE VIEW" if name.startswith("v_") else "TABLE IF NOT EXISTS")
-            end = r"\$\$" if kind in ("PROCEDURE", "FUNCTION") else r"(?:;|\$\$)$"
+            end = r"\$\$" if kind in ("PROCEDURE", "FUNCTION", "TRIGGER") else r"(?:;|\$\$)$"
             pattern = rf"^CREATE {kind} {name}\b.*?{end}"
             definition, = re.findall(pattern, sql, re.MULTILINE | re.DOTALL)
-            if kind in ("PROCEDURE", "FUNCTION"):
+            if kind in ("PROCEDURE", "FUNCTION", "TRIGGER"):
                 yield f"DROP {kind} IF EXISTS {name} $$"
             yield definition.rstrip(";$ ") + " $$"
     yield "DELIMITER ;"

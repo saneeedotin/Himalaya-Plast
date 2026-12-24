@@ -8,7 +8,7 @@
     <div><dt>Batch</dt><dd><?= e($report['batch_number']) ?></dd></div>
     <?php if ($report['work_order_number']): ?>
       <div><dt>Production</dt><dd><?= e($report['work_order_number'].' · '.$report['workstation_code']) ?></dd></div>
-      <div><dt>Inspected output</dt><dd><?= e(trim_zeros($report['batch_output_qty'])) ?> m</dd></div>
+      <div><dt>Inspected output</dt><dd><?= e(trim_zeros(fmt_num($report['batch_output_qty'],3))) ?> m</dd></div>
     <?php endif; ?>
     <?php if ($report['carton_serial']): ?><div><dt>Sample carton</dt><dd><?= e($report['carton_serial'].' '.$report['printed_ref']) ?></dd></div><?php endif; ?>
     <?php if ($report['sheet_id']): ?><div><dt>Sheet reading</dt><dd><a href="<?= e(url('/quality/sheets/'.$report['sheet_id'])) ?>"><?= e($report['sheet_number'].' / '.App\Controllers\QcSheetController::serial($report)) ?></a> <?= e($report['supervisor']) ?><?= $report['is_void'] ? ' · Voided' : '' ?></dd></div><?php endif; ?>
@@ -17,6 +17,11 @@
     <div><dt>When</dt><dd><?= e(fmt_dt($report['inspected_at'])) ?></dd></div>
   </dl>
   <?php if ($report['rework_notes']): ?><p class="notes"><?= nl2br(e($report['rework_notes'])) ?></p><?php endif; ?>
+  <?php if (!empty($report['corrective_action'])): ?>
+    <h2>Supervisor release</h2>
+    <p><strong>Corrective action</strong> <?= e($report['corrective_action']) ?></p>
+    <p><strong>Preventive action</strong> <?= e($report['preventive_action']) ?></p>
+  <?php endif; ?>
   <?php if (!empty($report['replacement_number'])): ?>
     <p>Replacement work order <?= e($report['replacement_number']) ?></p>
   <?php elseif ($report['status']==='SCRAP' && !empty($report['scheduled']) && $report['is_owner'] && can('WorkOrders','create')): ?>

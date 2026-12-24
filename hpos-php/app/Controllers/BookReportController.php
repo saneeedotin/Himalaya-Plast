@@ -11,6 +11,27 @@ final class BookReportController extends Controller
 {
     public const GST_TABS = ['summary' => 'Summary', 'sales' => 'Sales register', 'purchases' => 'Purchase register', 'hsn' => 'HSN summary'];
 
+    public function operations(string $area): void
+    {
+        $from = $this->dateParam('from',date('Y-m-01'));
+        $to = $this->dateParam('to',date('Y-m-d'));
+        $reports = [
+            'production'=>['Production', 'Production', ['good_m','scrap_kg']],
+            'quality'=>['Quality control', 'QC', ['samples']],
+            'dispatch'=>['Dispatch', 'Dispatch', ['cartons','metres']],
+        ];
+        if (!isset($reports[$area])) throw new \App\Core\AppError('Choose a factory report.');
+        $rows = Db::rows('sp_operations_report',[$this->uid(),$area,$from,$to]);
+        $columns = array_keys($rows[0] ?? []);
+        if ($this->wantsCsv() && $rows) {
+            Csv::send("{$area}_{$from}_{$to}.csv",$columns,array_map('array_values',$rows));
+        }
+        $title = $reports[$area][0].' report';
+        $sums = [];
+        foreach ($reports[$area][2] as $key) $sums[$key] = array_sum(array_column($rows,$key));
+        $this->render('books/operations', compact('area','reports','title','from','to','rows','columns','sums'));
+    }
+
     public function trialBalance(): void
     {
         $asof = $this->dateParam('asof', date('Y-m-d'));

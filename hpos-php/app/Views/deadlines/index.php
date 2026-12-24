@@ -30,8 +30,8 @@
       <td><a href="<?= e(url('/orders/' . $r['order_id'])) ?>"><?= e($r['order_number']) ?></a></td>
       <td><?= e($r['customer_name']) ?></td>
       <td><?= status_pill($r['status']) ?></td>
-      <td><?= e(substr((string) $r['delivery_date'], 0, 10)) ?></td>
-      <td><?= $r['basis'] === 'DONE' ? '-' : e(substr((string) $r['projected_finish'], 0, 10)) ?></td>
+      <td><?= e(fmt_date($r['delivery_date'])) ?></td>
+      <td><?= $r['basis'] === 'DONE' ? '-' : e(fmt_date($r['projected_finish'])) ?></td>
       <td class="num"><?= $r['basis'] === 'DONE' ? '-' : (int) $r['slack_days'] ?></td>
       <td><?= health_pill($r['health']) ?></td>
       <td class="num"><?= $r['percent_made'] !== null ? (int) $r['percent_made'] . '%' : '-' ?></td>

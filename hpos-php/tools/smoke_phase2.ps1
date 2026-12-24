@@ -30,6 +30,7 @@ try {
   Ok 'master data set up' ($r.StatusCode -eq 303 -and $cust -and $rm -and $fg)
   $today = (Get-FactoryTime).ToString('yyyy-MM-dd')
   $future = (Get-FactoryTime).AddDays(10).ToString('yyyy-MM-dd')
+  if ((Get-FactoryTime).AddDays(10).DayOfWeek -eq 'Sunday') { $future = (Get-FactoryTime).AddDays(11).ToString('yyyy-MM-dd') }
 
   $r = Post $s '/enquiries/new' '/enquiries' @(@('customer_id',$cust),@('contact',"Contact $tag"),@('channel','Phone'),@('requirement','Black gasket'),@('metres','150'),@('requested_date',$future))
   $enquiry = Id $r.Location
@@ -92,6 +93,12 @@ try {
   Ok 'direct manual PO goes straight to owner review' ($r.StatusCode -eq 303 -and (Get-Page $s $r.Location).Content -match 'Approve PO')
   $r = Post $s $manualPage '/orders' $direct
   Ok 'duplicate direct PO is refused and entered values remain' ($r.StatusCode -eq 422 -and $r.Content -match 'already linked' -and $r.Content -match "DIRECT-$tag" -and $r.Content -match 'value="20"')
+
+  $spaced = (Order-Pairs $cust $future @(, @($fg, '20', '10'))) + @(@('manual_po','1'),@('reference',"direct - $tag"),@('po_date',$today))
+  $r = Post $s $manualPage '/orders' $spaced
+  Ok 'duplicate PO with case and whitespace variations is refused' ($r.StatusCode -eq 422 -and $r.Content -match 'already linked')
+  $r = Post $s '/orders/new' '/orders' (Order-Pairs $cust $future @(, @($fg, '500', '0')))
+  Ok 'order: zero rate is refused' ($r.StatusCode -eq 422 -and $r.Content -match 'above zero')
 
   # form validation
   $r = Post $s '/orders/new' '/orders' (Order-Pairs '' $future @(, @($fg, '500', '40')))

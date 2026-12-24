@@ -402,9 +402,11 @@ DROP PROCEDURE IF EXISTS sp_gst_sales_register $$
 CREATE PROCEDURE sp_gst_sales_register(IN p_actor CHAR(36), IN p_from DATE, IN p_to DATE)
 BEGIN
   CALL sp_require_permission(p_actor, 'Accounts', 'read');
-  SELECT 'INVOICE' AS doc_type, si.id, si.invoice_number AS doc_no, DATE(si.invoice_date) AS doc_date, c.name AS party, c.gstin,
+  SELECT 'INVOICE' AS doc_type, si.id, si.invoice_number AS doc_no, DATE(si.invoice_date) AS doc_date,
+         COALESCE(snap.buyer,c.name) AS party,IF(snap.invoice_id IS NULL,c.gstin,snap.buyer_gstin) AS gstin,
          si.subtotal_amount AS taxable, si.cgst_amount AS cgst, si.sgst_amount AS sgst, si.igst_amount AS igst, si.total_amount AS total
     FROM sales_invoices si JOIN customers c ON c.id = si.customer_id
+    LEFT JOIN shipment_invoices snap ON snap.invoice_id=si.id
    WHERE si.status IN ('UNPAID','PARTIAL','PAID') AND DATE(si.invoice_date) BETWEEN IFNULL(p_from, '1900-01-01') AND IFNULL(p_to, CURDATE())
   UNION ALL
   SELECT 'CREDIT NOTE', cn.id, cn.note_number, cn.note_date, c.name, c.gstin,
@@ -529,7 +531,10 @@ DROP PROCEDURE IF EXISTS sp_books_dashboard $$
 CREATE PROCEDURE sp_books_dashboard(IN p_actor CHAR(36))
 BEGIN
   CALL sp_require_permission(p_actor, 'Accounts', 'read');
-  SELECT * FROM v_books_totals;
+  SELECT t.*,
+    (SELECT COALESCE(SUM(outstanding),0) FROM v_receivables) AS open_invoices,
+    (SELECT COALESCE(SUM(outstanding),0) FROM v_payables) AS open_bills
+    FROM v_books_totals t;
   SELECT a.id, a.code, a.name, a.subtype, COALESCE(SUM(e.debit - e.credit), 0) AS balance
     FROM gl_accounts a LEFT JOIN gl_entries e ON e.account_id = a.id
    WHERE a.is_active = 1 AND a.subtype IN ('CASH', 'BANK', 'CHEQUE', 'WALLET')

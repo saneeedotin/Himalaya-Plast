@@ -70,7 +70,7 @@ BEGIN
       SET p_id=UUID();
       INSERT INTO qc_sheets (id,sheet_number,job_card_id,item_id,die_id,workstation_id,batch_number,colour,
         dtd,m_no,mfg_date,metres,x1,x2,x3,created_by_id)
-        SELECT p_id,v_no,j.id,w.fg_item_id,j.die_id,j.workstation_id,d.batch_number,COALESCE(NULLIF(TRIM(p_colour),''),d.colour),
+        SELECT p_id,v_no,j.id,w.fg_item_id,j.die_id,j.workstation_id,d.batch_number,COALESCE(NULLIF(TRIM(d.colour),''),NULLIF(TRIM(p_colour),'')),
           d.dtd,COALESCE(NULLIF(TRIM(p_m),''),LEFT(d.workstation_code,20)),CURDATE(),p_length,
           p_extras->>'$[0]',p_extras->>'$[1]',p_extras->>'$[2]',p_actor
         FROM job_cards j JOIN work_orders w ON w.id=j.work_order_id JOIN v_qc_daily_job d ON d.job_card_id=j.id WHERE j.id=p_job;

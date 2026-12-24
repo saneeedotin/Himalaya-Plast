@@ -12,7 +12,7 @@ $planned = !empty($job['planned_start']); ?>
   <dl class="facts">
     <div><dt>Product</dt><dd><?= e($job['fg_code']) ?> <span class="muted"><?= e($job['fg_name']) ?></span></dd></div>
     <div><dt>Metres</dt><dd><?= e(fmt_num($job['planned_qty'], 0)) ?> <span class="muted">(<?= e(fmt_num($job['produced_qty'], 0)) ?> made)</span></dd></div>
-    <div><dt>Needed by</dt><dd><?= e($job['delivery_date'] ? substr((string) $job['delivery_date'], 0, 10) : '-') ?></dd></div>
+    <div><dt>Needed by</dt><dd><?= e($job['delivery_date'] ? fmt_date($job['delivery_date']) : '-') ?></dd></div>
     <div><dt>Die</dt><dd><?= e($job['die_code'] ?: '-') ?></dd></div>
   </dl>
   <?php if ($canPlan): ?>
@@ -24,6 +24,10 @@ $planned = !empty($job['planned_start']); ?>
       <input type="hidden" name="workstation_id" value="<?= e($job['current_workstation_id']) ?>">
       <p class="muted">Machine: <strong><?= e($job['workstation_code']) ?></strong>. A running job stays on its machine.</p>
     <?php endif; ?>
+    <p class="hint">Select working days. Sundays and factory holidays are closed.</p>
+    <?php if ($holidays): ?><details><summary>Factory holidays</summary>
+      <?php foreach ($holidays as $date=>$reason): ?><p><?= e(fmt_date($date).' · '.$reason) ?></p><?php endforeach; ?>
+    </details><?php endif; ?>
     <?= field('planned_start', 'Start', $row['planned_start'] ?? '', ['type' => 'date', 'required' => true]) ?>
     <?= field('planned_end', 'End', $row['planned_end'] ?? '', ['type' => 'date', 'required' => true]) ?>
     <div class="form-actions">
@@ -36,6 +40,6 @@ $planned = !empty($job['planned_start']); ?>
   <?php endif; ?>
   <?php else: ?>
     <p class="muted"><?= $job['status'] === 'COMPLETED' ? 'This job is complete.' : 'You can see the plan but not change it.' ?>
-      <?= $planned ? 'Planned ' . e(substr((string) $job['planned_start'], 0, 10)) . ' to ' . e(substr((string) $job['planned_end'], 0, 10)) . ' on ' . e($job['workstation_code']) . '.' : 'It is not planned.' ?></p>
+      <?= $planned ? 'Planned ' . e(fmt_date($job['planned_start'])) . ' to ' . e(fmt_date($job['planned_end'])) . ' on ' . e($job['workstation_code']) . '.' : 'It is not planned.' ?></p>
   <?php endif; ?>
 </section>

@@ -12,6 +12,12 @@
     <div><dt>GSTIN</dt><dd><?= e($customer['gstin'] ?: '-') ?></dd></div>
     <div><dt>Email</dt><dd><?= e($customer['email'] ?: '-') ?></dd></div>
     <div><dt>Phone</dt><dd><?= e($customer['phone'] ?: '-') ?></dd></div>
+    <div><dt>Billing address</dt><dd><?= e($customer['billing_address'] ?: '—') ?></dd></div>
+    <div><dt>Place of supply</dt><dd><?= e($customer['place_state'] ?: substr((string)$customer['gstin'],0,2) ?: '—') ?></dd></div>
+    <div><dt>Payment terms</dt><dd><?= $customer['credit_days'] === null ? 'Company default' : ($customer['credit_days'] ? (int)$customer['credit_days'].' days' : 'Advance') ?></dd></div>
+    <div><dt>Credit limit</dt><dd><?= $customer['credit_limit'] === null ? 'No limit' : '₹'.fmt_num($customer['credit_limit']) ?>
+      <?php if ($customer['credit_limit'] !== null && ($ledger['outstanding'] ?? 0) > $customer['credit_limit']): ?><?= pill('Over limit','fail') ?><?php endif; ?>
+    </dd></div>
     <?php if ($ledger): ?>
       <?php foreach ($ledger as $k => $v): if ($k === 'customer_id') { continue; } ?>
         <div><dt><?= e(ucwords(str_replace('_', ' ', $k))) ?></dt><dd><?= is_numeric($v) ? e(fmt_num($v)) : e($v) ?></dd></div>
@@ -25,9 +31,9 @@
   <h3>Ordering pattern <?= reorder_pill($insight['reorder_status']) ?></h3>
   <dl class="facts">
     <div><dt>Orders</dt><dd><?= (int) $insight['order_count'] ?></dd></div>
-    <div><dt>Last order</dt><dd><?= e(substr((string) $insight['last_order'], 0, 10)) ?> <span class="muted">(<?= (int) $insight['days_since_last'] ?> days ago)</span></dd></div>
+    <div><dt>Last order</dt><dd><?= e(fmt_date($insight['last_order'])) ?> <span class="muted">(<?= (int) $insight['days_since_last'] ?> days ago)</span></dd></div>
     <div><dt>Usual gap</dt><dd><?= $insight['usual_gap_days'] !== null ? e(trim_zeros($insight['usual_gap_days'])) . ' days' : '-' ?></dd></div>
-    <div><dt>Expected next order</dt><dd><?= e($insight['expected_next'] ? substr((string) $insight['expected_next'], 0, 10) : '-') ?></dd></div>
+    <div><dt>Expected next order</dt><dd><?= e($insight['expected_next'] ? fmt_date($insight['expected_next']) : '-') ?></dd></div>
     <div><dt>Total ordered</dt><dd><?= e(fmt_num($insight['lifetime_value'])) ?></dd></div>
   </dl>
 </section>

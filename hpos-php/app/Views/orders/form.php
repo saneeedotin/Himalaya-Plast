@@ -5,7 +5,7 @@ $line = static function (array $l, array $items): string {
     return '<div class="order-line">'
         . '<div>' . select_field('item_id[]', 'Item', $l['item_id'], $items, ['blank' => 'Choose...']) . '</div>'
         . '<div>' . field('qty[]', 'Quantity', $l['qty'], ['type' => 'number', 'step' => '0.001', 'min' => '0']) . '</div>'
-        . '<div>' . field('rate[]', 'Rate', $l['rate'], ['type' => 'number', 'step' => '0.01', 'min' => '0']) . '</div>'
+        . '<div>' . field('rate[]', 'Rate', $l['rate'], ['type' => 'number', 'step' => '0.01', 'min' => '0.01']) . '</div>'
         . '<button class="btn btn-quiet" type="button" data-remove-row aria-label="Remove line">Remove</button>'
         . '</div>';
 }; ?>

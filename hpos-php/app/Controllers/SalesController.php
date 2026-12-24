@@ -86,6 +86,10 @@ final class SalesController extends Controller
                 redirect('/enquiries/' . $id);
             }
             $saved = Db::row('sp_enquiry_create', [$this->uid(), ...$args]);
+            if ($this->str('next') === 'quote') {
+                Flash::success('Enquiry recorded. Review the quotation details.');
+                redirect('/quotations/'.$saved['id'].'/new');
+            }
             Flash::success('Enquiry recorded. Prepare a quotation when the specifications are ready.');
             redirect('/enquiries/' . $saved['id']);
         }, 'sales/create', ['id'=>$id,'title'=>$id ? 'Edit enquiry' : 'New enquiry'] + $this->enquiryForm());
@@ -114,7 +118,11 @@ final class SalesController extends Controller
                 $items[$item['id']] = $item['code'] . ' · ' . $item['name'];
             }
         }
-        $data['row'] = $data['quote'] ?? ['delivery_date'=>$data['enquiry']['requested_date']];
+        $days = (int)$data['enquiry']['credit_days'];
+        $data['row'] = $data['quote'] ?? [
+            'delivery_date'=>$data['enquiry']['requested_date'],
+            'terms'=>$days ? "Payment within $days days of invoice." : 'Payment in advance.',
+        ];
         $data['title'] = $data['quote'] ? 'Revise quotation' : 'New quotation';
         $data['items'] = $items;
         return $data;

@@ -1,6 +1,6 @@
 <?php /** @var list<array> $orders */ ?>
 <div class="page-head"><h1>Accounting exports</h1></div>
-<p class="muted">Download one order at a time. The Book Keeper CSV has the sales voucher lines or the raw material used. The Tally file is an XML sales voucher to import into TallyPrime (taxable value; add the GST ledgers in Tally).</p>
+<p class="muted">Download one order at a time. The Book Keeper CSV has the sales voucher lines or the raw material used. The Tally file is an XML sales voucher to import into TallyPrime with a voucher per posted invoice. Check that Sales, Output CGST, Output SGST and Output IGST match your Tally ledger names.</p>
 <div class="card flush">
 <table class="table">
   <thead><tr><th>Order</th><th>Customer</th><th>Status</th><th class="num">Total</th><th>Download</th></tr></thead>

@@ -19,12 +19,16 @@ final class PurchaseInvoiceController extends Controller
 
     public function create(): void
     {
-        $this->render('purchase_invoices/form', $this->formData(['supplier_id' => (string) ($_GET['supplier'] ?? '')], []));
+        $this->render('purchase_invoices/form', $this->formData([
+            'supplier_id' => $this->idParam('supplier'), 'receipt_id' => $this->idParam('receipt'),
+            'request_key' => bin2hex(random_bytes(16)),
+        ], [], true));
     }
 
     public function store(): void
     {
-        $row = ['supplier_id' => $this->str('supplier_id'), 'invoice_date' => $this->str('invoice_date'), 'due_date' => $this->str('due_date'), 'total_amount' => $this->str('total_amount')];
+        $row = ['receipt_id'=>$this->str('receipt_id'), 'request_key'=>$this->str('request_key') ?: bin2hex(random_bytes(16)),
+                'supplier_id' => $this->str('supplier_id'), 'invoice_date' => $this->str('invoice_date'), 'due_date' => $this->str('due_date'), 'total_amount' => $this->str('total_amount')];
         $ids = (array) ($_POST['item_id'] ?? []);
         $qtys = (array) ($_POST['qty'] ?? []);
         $rates = (array) ($_POST['rate'] ?? []);
@@ -40,6 +44,9 @@ final class PurchaseInvoiceController extends Controller
             if ($row['supplier_id'] === '') {
                 throw new AppError('Choose a supplier.');
             }
+            if (!preg_match('/^[a-f0-9]{32}$/D',$row['request_key'])) {
+                throw new AppError('Open a new bill form and retry.');
+            }
             $items = [];
             foreach ($lines as $l) {
                 if ($l['item_id'] === '' || !preg_match('/^\d{1,13}(\.\d{1,3})?$/D', $l['qty']) || (float) $l['qty'] <= 0 || !preg_match('/^\d{1,14}(\.\d{1,2})?$/D', $l['rate'])
@@ -51,13 +58,42 @@ final class PurchaseInvoiceController extends Controller
             if (!$items && (!preg_match('/^\d{1,14}(\.\d{1,2})?$/D', $row['total_amount']) || (float) $row['total_amount'] <= 0)) {
                 throw new AppError('Enter the lines from the bill, or just its total amount.');
             }
-            $id = (string) Db::callOut('sp_purchase_invoice_create', [
-                $this->uid(), $row['supplier_id'], $this->dt('invoice_date'), $this->dt('due_date'),
-                $items ? null : $row['total_amount'], json_encode($items),
-            ])[0];
-            Flash::success('Supplier bill saved as a draft.');
+            try {
+                $id = (string) Db::callOut('sp_bill_save', [
+                    $this->uid(), $row['supplier_id'], $this->dt('invoice_date'), $this->dt('due_date'),
+                    $items ? null : $row['total_amount'], json_encode($items, JSON_THROW_ON_ERROR),
+                    $row['receipt_id'] ?: null, $row['request_key'],
+                ])[0];
+            } catch (\PDOException $e) {
+                error_log('Supplier bill save failed. SQLSTATE '.$e->getCode().' / '.($e->errorInfo[1] ?? ''));
+                throw new AppError('Could not confirm the save. Retry with the same form to avoid a duplicate.');
+            }
+            if ($this->str('post_now') === '1' && can('Accounts', 'update')) {
+                $this->postSavedBill($id);
+            } else {
+                Flash::success('Supplier bill saved.');
+            }
             redirect('/purchase-invoices/' . $id);
         }, 'purchase_invoices/form', fn() => $this->formData($row, $lines));
+    }
+
+    /** A lost redirect can cause a browser to retry the original save and post. */
+    private function postSavedBill(string $id): void
+    {
+        try {
+            Db::call('sp_purchase_invoice_submit', [$this->uid(), $id]);
+            Flash::success('Supplier bill posted.');
+        } catch (AppError $e) {
+            $bill = Db::row('sp_purchase_invoice_get', [$this->uid(), $id]);
+            if (in_array($bill['status'] ?? null, ['UNPAID', 'PARTIAL', 'PAID'], true)) {
+                Flash::success('This bill was already posted. No duplicate was created.');
+            } else {
+                Flash::error('Bill saved. Posting failed. ' . $e->getMessage());
+            }
+        } catch (\PDOException $e) {
+            error_log('Supplier bill posting failed. SQLSTATE '.$e->getCode().' / '.($e->errorInfo[1] ?? ''));
+            Flash::error('Bill saved. Check its status before posting again.');
+        }
     }
 
     public function show(array $p): void
@@ -81,8 +117,17 @@ final class PurchaseInvoiceController extends Controller
         redirect('/purchase-invoices/' . $p['id']);
     }
 
-    private function formData(array $row, array $lines): array
+    private function formData(array $row, array $lines, bool $prefill=false): array
     {
+        $sets=Db::call('sp_bill_receipts',[$this->uid(),$row['receipt_id'] ?: null]);
+        $receipts=[];
+        foreach ($sets[0] as $receipt) {
+            $receipts[$receipt['id']]=$receipt['receipt_number'].' · '.$receipt['po_number'].' · '.$receipt['name'];
+            if ($prefill && $receipt['id']===$row['receipt_id']) {
+                $row['supplier_id']=$receipt['supplier_id'];
+                $lines=$sets[1];
+            }
+        }
         $suppliers = [];
         foreach (Db::rows('sp_supplier_list', [$this->uid()]) as $s) {
             $suppliers[$s['id']] = $s['name'];
@@ -93,6 +138,6 @@ final class PurchaseInvoiceController extends Controller
                 $items[$i['id']] = $i['code'] . ' ' . $i['name'] . ' (' . $i['uom'] . ')';
             }
         }
-        return ['title' => 'New supplier bill', 'row' => $row, 'suppliers' => $suppliers, 'items' => $items, 'lines' => $lines ?: [['item_id' => '', 'qty' => '', 'rate' => '', 'tax_rate' => '']]];
+        return ['title' => 'New supplier bill', 'receipts'=>$receipts, 'row' => $row, 'suppliers' => $suppliers, 'items' => $items, 'lines' => $lines ?: [['item_id' => '', 'qty' => '', 'rate' => '', 'tax_rate' => '']]];
     }
 }

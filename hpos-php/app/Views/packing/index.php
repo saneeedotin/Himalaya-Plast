@@ -15,13 +15,13 @@
             !empty($o['draft_id'])=>pill('Delivery note ready','ok'),
             !(float)$o['made_m']=>pill('Await production','neutral'),
             (bool)$o['blocked']=>pill('Review QC','warn'),
-            (bool)$o['unchecked']=>pill('Verify cartons','info'),
-            !(float)$o['difference_m']=>pill('Confirm count','ok'),
+            (bool)$o['unchecked']=>pill('Check exceptions','warn'),
+            !(float)$o['difference_m']=>pill('Ready to dispatch','ok'),
             default=>pill('Review balance','warn')
         }; ?>
       <tr>
         <td><a href="<?= e($path) ?>"><?= e($o['order_number']) ?></a><br><?= e($o['customer_name']) ?></td>
-        <td><?= e(substr($o['delivery_date'],0,10)) ?></td>
+        <td><?= e(fmt_date($o['delivery_date'])) ?></td>
         <td class="num"><?= $num($o['made_m']) ?> / <?= $num($o['ordered_m']) ?></td>
         <td class="num"><?= (int)$o['ready_count'] ?> / <?= (int)$o['boxes'] ?></td>
         <td class="num"><?= $num($o['loose_m']) ?></td><td><?= $status ?></td>

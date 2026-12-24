@@ -6,7 +6,7 @@ namespace App\Controllers;
 use App\Core\Db;
 use App\Core\View;
 
-/** Read-only access to existing sales invoices. */
+/** Posted lines are immutable. Accounts may attach official document references. */
 final class InvoiceController extends Controller
 {
     public const STATUSES = ['DRAFT' => 'Draft', 'UNPAID' => 'Unpaid', 'PARTIAL' => 'Part paid', 'PAID' => 'Paid', 'CANCELLED' => 'Cancelled'];
@@ -22,6 +22,19 @@ final class InvoiceController extends Controller
     {
         [$inv, $lines, $payments] = $this->load($p['id']);
         $this->render('invoices/show', ['title' => $inv['invoice_number'], 'inv' => $inv, 'lines' => $lines, 'payments' => $payments]);
+    }
+
+    public function references(array $p): void
+    {
+        $eway = $this->nul('eway');
+        $irn = $this->nul('irn');
+        if (($eway === null && $irn === null) || ($eway !== null && !preg_match('/^[0-9]{12}$/D',$eway))
+            || ($irn !== null && !preg_match('/^[a-fA-F0-9]{64}$/D',$irn))) {
+            throw new \App\Core\AppError('Enter the issued 12-digit e-way bill number or 64-character invoice reference.');
+        }
+        Db::call('sp_shipment_references',[$this->uid(),$p['id'],$irn,$eway]);
+        \App\Core\Flash::success('Invoice references saved.');
+        redirect('/invoices/'.$p['id']);
     }
 
     public function print(array $p): void

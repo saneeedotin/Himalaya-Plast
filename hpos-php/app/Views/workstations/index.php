@@ -12,9 +12,9 @@ $kind = ['RUNNING' => 'ok', 'IDLE' => 'neutral', 'MAINTENANCE' => 'warn']; ?>
     <tr>
       <td><a href="<?= e(url('/workstations/' . $w['id'])) ?>"><?= e($w['code']) ?></a></td>
       <td><?= e($w['name']) ?></td>
-      <td><?= pill($w['status'], $kind[$w['status']] ?? 'neutral') ?><?= (int) $w['open_stops'] > 0 ? ' ' . pill('Stopped now', 'fail') : '' ?></td>
+      <td><?= $w['open_stops'] ? pill('Stopped now','fail') : pill($w['status'], $kind[$w['status']] ?? 'neutral') ?></td>
       <td><?= e(implode(', ', $activeDies[$w['id']] ?? []) ?: '—') ?></td>
-      <td class="num"><?= e(fmt_num($w['hourly_rate'])) ?></td>
+      <td class="num"><?= $w['hourly_rate']>0 ? '₹'.e(fmt_num($w['hourly_rate'])) : pill('Not set','warn') ?></td>
       <td class="num"><?= (int) $w['stops_30d'] ?></td>
       <td class="num"><?= (int) $w['downtime_mins_30d'] ?></td>
       <td class="row-tools"><?= row_actions('/workstations/' . $w['id'], 'Workstations', $w['code']) ?></td>

@@ -53,7 +53,7 @@ $sum = static fn (string $k): float => array_sum(array_map(static fn (array $r):
   <tbody>
   <?php foreach ($rows as $r): ?>
     <tr>
-      <td><?= e(substr((string) $r['doc_date'], 0, 10)) ?></td>
+      <td><?= e(fmt_date($r['doc_date'])) ?></td>
       <td><a href="<?= e(url(in_array($r['doc_type'], ['INVOICE', 'BILL'], true) ? $base . $r['id'] : '/credit-notes/' . $r['id'])) ?>"><?= e($r['doc_no']) ?></a> <span class="muted"><?= e(ucfirst(strtolower($r['doc_type']))) ?></span></td>
       <td><?= e($r['party']) ?></td>
       <td><?= e($r['gstin'] ?: 'Unregistered') ?></td>

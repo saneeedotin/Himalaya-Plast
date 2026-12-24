@@ -16,11 +16,14 @@ $editable = can('WorkOrders','create') && ($plan['status']==='PO_APPROVED' || ca
 <section class="card">
   <div class="journey-head">
     <div><small><?= e($plan['order_number']) ?> · <?= e($plan['customer_name']) ?></small>
-    <h2>Delivery by <?= e($plan['due']) ?></h2></div>
+    <h2>Delivery by <?= e(fmt_date($plan['due'])) ?></h2></div>
     <?= $finish && $finish>$plan['due'] ? pill('Late finish','fail') : '' ?>
     <a href="#coverage"><?= (int)$plan['short_count'] ?> materials short ↓</a>
   </div>
-  <p class="muted">Suggested slots use <?= e(fmt_num($plan['speed'],0)) ?> m per machine per calendar day. Check product compatibility and select a die if required.</p>
+  <p class="muted">Suggested slots use <?= e(fmt_num($plan['speed'],0)) ?> m per machine per working day. Sundays and holidays are excluded. Check product compatibility and select a die if required.</p>
+  <?php if ($holidays): ?><details><summary>Factory holidays</summary>
+    <?php foreach ($holidays as $date=>$reason): ?><p><?= e(fmt_date($date).' · '.$reason) ?></p><?php endforeach; ?>
+  </details><?php endif; ?>
   <?php if ($plan['changed']): ?><p class="alert alert-error">The recipe changed. Check quantities and save the plan again.</p><?php endif; ?>
   <?php if (!empty($error)): ?><p class="alert alert-error" role="alert"><?= e($error) ?></p><?php endif; ?>
   <form method="post" action="<?= e(url("/planning/orders/$id")) ?>">
@@ -34,7 +37,7 @@ $editable = can('WorkOrders','create') && ($plan['status']==='PO_APPROVED' || ca
     <?php foreach ($lines as $n=>$line): $key=$line['id']; $v=$values[$key] ?? []; ?>
       <div class="slot-product">
         <b><?= $n+1 ?>. <?= e($line['code']) ?> · <?= e($line['name']) ?></b>
-        <span class="po-number"><?= e(trim_zeros($line['qty']) . ' ' . $line['uom']) ?></span>
+        <span class="po-number"><?= e(trim_zeros(fmt_num($line['qty'],3)) . ' ' . $line['uom']) ?></span>
         <?php if ($line['missing']): ?><?= pill('Missing recipe','fail') ?><?php endif; ?>
         <?php if (!$v || !isset($machineOptions[$v['machine']])): ?><p class="alert alert-error">No available machine selected. Review the machine load below.</p><?php endif; ?>
       </div>
@@ -46,7 +49,10 @@ $editable = can('WorkOrders','create') && ($plan['status']==='PO_APPROVED' || ca
       </div>
     <?php endforeach; ?>
     <?php if ($editable): ?>
-      <div class="form-actions"><button class="btn btn-primary">Save plan and check materials</button>
+      <div class="form-actions">
+        <?php $canRelease = can('SalesOrders','update') && !$plan['missing'] && !$plan['short_count'] && count($values)===count($lines); ?>
+        <button class="btn <?= $canRelease ? '' : 'btn-primary' ?>">Save plan and check materials</button>
+        <?php if ($canRelease): ?><button class="btn btn-primary" name="next" value="release">Save plan and release to production</button><?php endif; ?>
         <span class="muted">Saving holds machine dates. Stock is reserved at release.</span></div>
     <?php endif; ?>
   </form>

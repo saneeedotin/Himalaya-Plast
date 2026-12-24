@@ -31,7 +31,13 @@ $line = static function (array $r): string {
       <div><?= field('sample_size', 'Sample size', $row['sample_size'] ?? '5', ['type' => 'number', 'step' => '1', 'min' => '1']) ?></div>
     </div>
     <?= textarea_field('rework_notes', 'Notes', $row['rework_notes'] ?? '', ['rows' => 2]) ?>
-    <p class="hint">Required for rework or reject. A scrap result writes the whole batch off.</p>
+    <p class="hint">Record a reason for hold, rework or rejection. Holds and approvals need readings. Scrap writes off the whole batch.</p>
+    <details<?= !empty($row['capa']['corrective']) || !empty($error) ? ' open' : '' ?>>
+      <summary>Supervisor release of held material</summary>
+      <p>Give the release reason in Notes and record both actions below.</p>
+      <?= textarea_field('corrective','Corrective action',$row['capa']['corrective'] ?? '',['rows'=>2,'maxlength'=>500]) ?>
+      <?= textarea_field('preventive','Preventive action',$row['capa']['preventive'] ?? '',['rows'=>2,'maxlength'=>500]) ?>
+    </details>
 
     <h2>Measurements</h2>
     <?php if (!empty($row['batch_number']) && count($rows) > 0 && $rows[0]['name'] !== ''): ?><p class="muted">Pre-filled from the item's QC template.</p><?php endif; ?>

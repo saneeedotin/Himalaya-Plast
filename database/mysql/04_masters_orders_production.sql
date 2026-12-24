@@ -374,6 +374,7 @@ BEGIN
     END IF;
     INSERT INTO order_events(order_id,actor_id,action) VALUES(p_out_id,p_actor,'CREATED');
     IF v_intake IS NOT NULL THEN
+      CALL sp_check_po_reference(p_customer_id,v_ref,p_out_id);
       INSERT INTO customer_pos(order_id,customer_id,po_number,po_date,file_id)
       VALUES(p_out_id,p_customer_id,v_ref,v_date,v_file);
       UPDATE sales_orders SET status='PENDING_APPROVAL' WHERE id=p_out_id;
@@ -707,6 +708,9 @@ BEGIN
  SELECT sales_order_id,JSON_OBJECT('carrier',transporter_name,'vehicle',vehicle_number,'lr',lr_number)
  INTO ord,prior FROM delivery_notes WHERE id=p_note FOR UPDATE;
  IF ord IS NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Delivery note missing'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM delivery_notes WHERE id=p_note AND status='DRAFT') THEN
+   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Transport is locked after dispatch.';
+ END IF;
  UPDATE delivery_notes SET transporter_name=carrier,vehicle_number=vehicle,lr_number=lr WHERE id=p_note;
  INSERT INTO order_events(order_id,actor_id,action,detail,snapshot)
  SELECT ord,p_actor,'Transport updated',dn_number,JSON_OBJECT('before',prior,'carrier',carrier,'vehicle',vehicle,'lr',lr)
@@ -757,6 +761,9 @@ BEGIN
   IF EXISTS(SELECT 1 FROM work_orders WHERE id=p_id AND produced_qty>0 AND NULLIF(p_fg_batch_number,'') IS NOT NULL
     AND NOT (fg_batch_number <=> p_fg_batch_number)) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='The batch cannot change after production.';
+  END IF;
+  IF p_status='COMPLETED' AND EXISTS(SELECT 1 FROM v_run_summary WHERE work_order_id=p_id AND good_qty>boxed+retained) THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Unboxed metres remain. Box them or record storage on the production run first.';
   END IF;
   UPDATE work_orders
      SET planned_qty     = IFNULL(p_planned_qty, planned_qty),
@@ -843,6 +850,9 @@ BEGIN
     ELSEIF p_status='ACTIVE' AND EXISTS(SELECT 1 FROM job_cards j JOIN v_released_work s ON s.work_order_id=j.work_order_id
       WHERE j.status='ACTIVE' AND (j.workstation_id=v_ws OR j.die_id=v_die)) THEN
       SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='A scheduled job is using this machine or die.';
+    END IF;
+    IF p_status='COMPLETED' AND EXISTS(SELECT 1 FROM v_run_summary WHERE job_card_id=p_id AND good_qty>boxed+retained) THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Unboxed metres remain. Box them or record storage on the production run first.';
     END IF;
     UPDATE job_cards
        SET status = p_status,
@@ -1219,9 +1229,12 @@ BEGIN
 
   CALL sp_require_permission(p_actor, 'Stock', 'create');
   SELECT id, uom, name INTO v_item, v_uom, v_name FROM items
-   WHERE code = IFNULL(NULLIF(p_item_code,''), 'RM-PVC-K67') AND category = 'RAW_MATERIAL';
+   WHERE code = IFNULL(NULLIF(p_item_code,''), 'RM-PVC-K67') AND category IN ('RAW_MATERIAL','PACKAGING');
   IF v_item IS NULL THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Raw material item not found';
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Raw material or packaging item not found';
+  END IF;
+  IF COALESCE(p_qty,0)<=0 THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Enter a positive receipt quantity';
   END IF;
   IF p_barcode IS NULL OR p_barcode = '' THEN
     -- no barcode on the bag (the usual case): the lot gets the next serial number, BATCH-RM-<year>-<n>

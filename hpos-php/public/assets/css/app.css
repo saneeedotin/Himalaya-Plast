@@ -641,3 +641,19 @@ a.tile:hover { border-color: var(--ring); }
 @media (prefers-reduced-motion: reduce) {
   .sidebar { transition: none; }
 }
+
+/* Group occasional actions without hiding the current step or its blockers. */
+.record-group {
+  margin: 1rem 0; padding: .85rem 1rem; background: var(--surface);
+  border: 1px solid var(--border); border-radius: var(--radius); min-width: 0;
+}
+.record-group > summary { cursor: pointer; color: var(--link); font-weight: 650; padding: .3rem 0; }
+.record-group[open] > summary { margin-bottom: .75rem; }
+.record-group > .card { border: 0; box-shadow: none; margin: 0; }
+.booking-summary {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem 1rem;
+  background: var(--accent-soft); color: var(--accent-ink);
+  margin-bottom: 1rem; padding: 1rem; border-radius: var(--radius); font-variant-numeric: tabular-nums;
+}
+.booking-summary span { color: var(--text-soft); font-size: .875rem; }
+.booking-summary strong { overflow-wrap: anywhere; }

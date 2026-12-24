@@ -50,6 +50,24 @@ CREATE TABLE IF NOT EXISTS carton_materials (
   FOREIGN KEY(item_id) REFERENCES items(id)
 ) ENGINE=InnoDB;
 
+-- A hold partitions already-posted output. Never add a second stock receipt.
+CREATE TABLE IF NOT EXISTS run_retained (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ job_id CHAR(36) NOT NULL, batch_id CHAR(36) NOT NULL, kind VARCHAR(12) NOT NULL,
+ metres DECIMAL(16,3) NOT NULL, location VARCHAR(150) NOT NULL,
+ stored_by CHAR(36) NOT NULL, stored_at DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3),
+ released_by CHAR(36), released_at DATETIME(3),
+ FOREIGN KEY(job_id) REFERENCES job_cards(id), FOREIGN KEY(batch_id) REFERENCES batches(id),
+ FOREIGN KEY(stored_by) REFERENCES users(id), FOREIGN KEY(released_by) REFERENCES users(id),
+ CHECK(metres>0 AND kind IN ('SURPLUS','REMNANT') AND CHAR_LENGTH(TRIM(location))>0)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS carton_standards (
+ product_id CHAR(36) PRIMARY KEY, max_m DECIMAL(16,3) NOT NULL,
+ standard_kg DECIMAL(12,3) NOT NULL, FOREIGN KEY(product_id) REFERENCES items(id),
+ CHECK(max_m>0 AND max_m<=900 AND standard_kg>0)
+) ENGINE=InnoDB;
+
 CREATE OR REPLACE VIEW v_run_lots AS
 SELECT r.job_id,m.workstation_id,m.item_id,r.batch_id,MIN(m.created_at) AS issued_at,
  SUM(IF(m.kind='ISSUE',m.qty,-m.qty)) AS held,
@@ -108,10 +126,15 @@ SELECT c.*,s.line_id,w.fg_batch_number,b.id AS batch_id,o.order_number,j.planned
  (COALESCE(o.status NOT IN ('CONFIRMED','IN_PRODUCTION','READY_TO_DISPATCH'),0)
    OR EXISTS(SELECT 1 FROM carton_labels cl JOIN delivery_notes dn ON dn.id=cl.delivery_note_id
       WHERE cl.batch_id=b.id AND dn.status='DRAFT')) AS cartons_locked,
- COALESCE(k.metres,0) AS boxed,COALESCE(k.cartons,0) AS cartons,COALESCE(k.weight,0) AS weight_kg,COALESCE(k.revision,0) AS revision,
+ COALESCE(k.metres,0) AS boxed,COALESCE(k.cartons,0) AS cartons,COALESCE(k.weight,0) AS weight_kg,COALESCE(k.revision,0)+COALESCE(h.revision,0) AS revision,
+ COALESCE(h.retained,0) AS retained,w.fg_item_id,cs.max_m,cs.standard_kg,
+ EXISTS(SELECT 1 FROM carton_materials cm WHERE cm.product_id=w.fg_item_id) AS uses_packaging,
  (SELECT COUNT(*) FROM job_card_steps WHERE job_card_id=c.job_card_id) AS steps,
  (SELECT COUNT(*) FROM v_run_need WHERE job_id=c.job_card_id AND to_issue>0 AND held=0) AS missing
 FROM v_job_card_live c JOIN job_cards j ON j.id=c.job_card_id JOIN work_orders w ON w.id=c.work_order_id
+LEFT JOIN carton_standards cs ON cs.product_id=w.fg_item_id
+LEFT JOIN (SELECT job_id,SUM(IF(released_at IS NULL,metres,0)) AS retained,COUNT(*)+COUNT(released_at) AS revision
+ FROM run_retained GROUP BY job_id) h ON h.job_id=c.job_card_id
 LEFT JOIN sales_orders o ON o.id=w.sales_order_id LEFT JOIN v_released_work s ON s.work_order_id=w.id
 LEFT JOIN batches b ON b.batch_number=w.fg_batch_number AND b.item_id=w.fg_item_id
 LEFT JOIN (SELECT job_id,SUM(void_at IS NULL) AS cartons,SUM(IF(void_at IS NULL,metres,0)) AS metres,
@@ -184,8 +207,9 @@ BEGIN
       LEFT JOIN users v ON v.id=c.void_by WHERE c.job_id=p_job AND (p_serial IS NULL OR c.serial=p_serial)
       ORDER BY c.created_at DESC,c.serial DESC LIMIT 101 OFFSET p_offset;
     SELECT e.*,u.name FROM production_entries e JOIN users u ON u.id=e.actor_id WHERE e.job_id=p_job ORDER BY e.id DESC;
-    SELECT metres,printed_ref FROM production_cartons WHERE job_id=p_job AND void_at IS NULL
+    SELECT metres,printed_ref,weight_kg FROM production_cartons WHERE job_id=p_job AND void_at IS NULL
       ORDER BY created_at DESC,serial DESC LIMIT 1;
+    SELECT id,kind,metres,location,stored_at FROM run_retained WHERE job_id=p_job AND released_at IS NULL ORDER BY id;
   END IF;
 END $$
 
@@ -344,6 +368,60 @@ BEGIN
   COMMIT;
 END $$
 
+DROP PROCEDURE IF EXISTS sp_carton_standard_save $$
+CREATE PROCEDURE sp_carton_standard_save(IN p_actor CHAR(36),IN p_product CHAR(36),IN p_m DECIMAL(16,3),IN p_kg DECIMAL(12,3))
+BEGIN
+ DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
+ CALL sp_require_permission(p_actor,'Items','update');
+ START TRANSACTION;
+ IF COALESCE(p_m,0)<=0 OR p_m>900 OR COALESCE(p_kg,0)<=0
+    OR NOT EXISTS(SELECT 1 FROM items WHERE id=p_product AND category='FINISHED_GOODS' FOR UPDATE) THEN
+   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Choose a finished product, carton length up to 900 m and positive weight.';
+ END IF;
+ INSERT INTO carton_standards(product_id,max_m,standard_kg) VALUES(p_product,p_m,p_kg)
+ ON DUPLICATE KEY UPDATE max_m=p_m,standard_kg=p_kg;
+ CALL sp_audit(p_actor,'CARTON_STANDARD_SET',NULL,JSON_OBJECT('product',p_product,'metres',p_m,'kg',p_kg));
+ COMMIT;
+END $$
+
+DROP PROCEDURE IF EXISTS sp_run_retain $$
+CREATE PROCEDURE sp_run_retain(IN p_actor CHAR(36),IN p_job CHAR(36),IN p_revision INT,IN p_kind VARCHAR(12),
+ IN p_metres DECIMAL(16,3),IN p_location VARCHAR(150),IN p_release BIGINT UNSIGNED)
+BEGIN
+ DECLARE v_batch CHAR(36); DECLARE v_order CHAR(36); DECLARE v_open DECIMAL(16,3); DECLARE v_revision INT;
+ DECLARE EXIT HANDLER FOR SQLEXCEPTION BEGIN ROLLBACK; RESIGNAL; END;
+ CALL sp_require_permission(p_actor,'Production','update');
+ SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
+ START TRANSACTION;
+ SELECT b.id,w.sales_order_id INTO v_batch,v_order FROM job_cards j JOIN work_orders w ON w.id=j.work_order_id
+ JOIN batches b ON b.batch_number=w.fg_batch_number AND b.item_id=w.fg_item_id AND b.source='EXTRUSION'
+ WHERE j.id=p_job AND j.status IN ('ACTIVE','COMPLETED') FOR UPDATE;
+ SELECT good_qty-boxed-retained,revision INTO v_open,v_revision FROM v_run_summary
+ WHERE job_card_id=p_job AND NOT cartons_locked;
+ IF v_batch IS NULL OR v_revision IS NULL OR NOT (p_revision <=> v_revision)
+    OR EXISTS(SELECT 1 FROM v_qc_batches WHERE batch_id=v_batch AND verdict='SCRAP') THEN
+   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Reload the run. Check the batch, remaining quantity and dispatch status.';
+ END IF;
+ IF p_release IS NULL THEN
+   IF p_kind IS NULL OR p_kind NOT IN ('SURPLUS','REMNANT') OR COALESCE(p_metres,0)<=0 OR p_metres>v_open
+      OR COALESCE(TRIM(p_location),'')='' THEN
+     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Select surplus or remnant, available unboxed metres and a storage location.';
+   END IF;
+   INSERT INTO run_retained(job_id,batch_id,kind,metres,location,stored_by)
+   VALUES(p_job,v_batch,p_kind,p_metres,TRIM(p_location),p_actor);
+ ELSE
+   UPDATE run_retained SET released_at=NOW(3),released_by=p_actor
+     WHERE id=p_release AND job_id=p_job AND batch_id=v_batch AND released_at IS NULL;
+   IF ROW_COUNT()<>1 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Choose an available lot on this run.'; END IF;
+   SELECT kind,metres,location INTO p_kind,p_metres,p_location FROM run_retained WHERE id=p_release;
+ END IF;
+ IF v_order IS NOT NULL THEN
+   INSERT INTO order_events(order_id,actor_id,action,detail)
+   VALUES(v_order,p_actor,IF(p_release IS NULL,'Output stored','Released for boxing'),CONCAT(p_kind,' / ',p_metres,' m / ',p_location));
+ END IF;
+ COMMIT;
+END $$
+
 DROP PROCEDURE IF EXISTS sp_run_carton $$
 CREATE PROCEDURE sp_run_carton(IN p_actor CHAR(36),IN p_job CHAR(36),IN p_revision INT,
  IN p_printed VARCHAR(60),IN p_metres DECIMAL(16,3),IN p_weight DECIMAL(12,3),
@@ -370,7 +448,7 @@ BEGIN
       WHERE cl.batch_id=v_batch AND (dn.status='DRAFT' OR NOT EXISTS(SELECT 1 FROM packing_slips p WHERE p.note_id=dn.id))) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Choose a produced batch that has not entered dispatch.';
   END IF;
-  SELECT good_qty-boxed,revision INTO v_open,v_revision FROM v_run_summary WHERE job_card_id=p_job;
+  SELECT good_qty-boxed-retained,revision INTO v_open,v_revision FROM v_run_summary WHERE job_card_id=p_job;
   IF NOT (v_revision <=> p_revision) THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Cartons changed. Reload before saving.'; END IF;
   IF p_void IS NULL THEN
     IF COALESCE(p_metres,0)<=0 OR COALESCE(p_weight,0)<=0 OR p_metres>v_open THEN
@@ -381,6 +459,9 @@ BEGIN
       SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='That printed serial is already recorded for this batch.';
     END IF;
     SELECT i.id INTO v_product FROM batches b JOIN items i ON i.id=b.item_id WHERE b.id=v_batch FOR UPDATE;
+    IF p_metres>COALESCE((SELECT max_m FROM carton_standards WHERE product_id=v_product),900) THEN
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Length exceeds the carton size for this product.';
+    END IF;
     CALL sp_next_doc_no('PC',v_serial);
     INSERT INTO production_cartons(serial,job_id,batch_id,printed_ref,metres,weight_kg,actor_id)
       VALUES(v_serial,p_job,v_batch,p_printed,p_metres,p_weight,p_actor);
@@ -432,6 +513,6 @@ BEGIN
       IF(p_void IS NULL,CONCAT(p_metres,' m / ',p_weight,' kg'),p_reason)));
   END IF;
   COMMIT;
-  SELECT v_serial AS serial;
+  SELECT v_serial AS serial,v_revision+1 AS revision,v_open-p_metres AS remaining;
 END $$
 DELIMITER ;

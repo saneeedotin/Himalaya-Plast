@@ -14,7 +14,12 @@ final class PaymentController extends Controller
 
     public function index(): void
     {
-        $this->render('payments/index', ['title' => 'Payments', 'payments' => Db::rows('sp_payment_list', [$this->uid()])]);
+        $sets=Db::call('sp_payment_list', [$this->uid()]);
+        $open=[];
+        foreach ($sets[1] ?? [] as $invoice) {
+            $open[$invoice['party_id']][$invoice['id']]=$invoice['invoice_number'].' · ₹'.fmt_num($invoice['outstanding']);
+        }
+        $this->render('payments/index', ['title'=>'Payments', 'payments'=>$sets[0], 'open'=>$open]);
     }
 
     /** ?sales_invoice=ID or ?purchase_invoice=ID fills in the party and amount from the invoice. */
@@ -93,6 +98,13 @@ final class PaymentController extends Controller
     {
         Db::call('sp_payment_submit', [$this->uid(), $p['id']]);
         Flash::success('Payment posted.');
+        redirect('/payments');
+    }
+
+    public function apply(array $p): void
+    {
+        Db::call('sp_advance_apply',[$this->uid(), $p['id'], $this->nul('invoice_id')]);
+        Flash::success('Advance applied. Any excess remains available.');
         redirect('/payments');
     }
 

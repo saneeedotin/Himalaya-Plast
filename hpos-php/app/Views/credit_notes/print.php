@@ -13,7 +13,7 @@ $title .= $sales ? 'CREDIT NOTE' : 'DEBIT NOTE'; ?>
   </header>
   <dl class="facts">
     <div><dt><?= $sales ? 'Issued to' : 'Issued to supplier' ?></dt><dd><?= e($n['party_name']) ?><br><?= e($n['party_gstin'] ? 'GSTIN: ' . $n['party_gstin'] : 'Unregistered') ?></dd></div>
-    <div><dt>Date</dt><dd><?= e(substr((string) $n['note_date'], 0, 10)) ?></dd></div>
+    <div><dt>Date</dt><dd><?= e(fmt_date($n['note_date'])) ?></dd></div>
     <?php if ($n['invoice_number']): ?><div><dt>Against</dt><dd><?= e($n['invoice_number']) ?></dd></div><?php endif; ?>
     <?php if ($n['reason']): ?><div><dt>Reason</dt><dd><?= e($n['reason']) ?></dd></div><?php endif; ?>
   </dl>

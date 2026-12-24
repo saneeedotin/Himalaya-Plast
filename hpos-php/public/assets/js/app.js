@@ -511,9 +511,14 @@ document.addEventListener('DOMContentLoaded', function () {
     }
     form.querySelector('[data-verdict-hint]').textContent = faults ?
       'Approval blocked. Check the flagged readings and record the next action.' :
-      missing ? 'Enter all readings before approval. You can place the batch on hold with a reason.' :
+      missing ? 'Enter all readings before approval. A hold needs a reading and a reason.' :
       'Verify the readings against the product specification before signing.';
-    form.elements.notes.required = decision.value !== 'PASS';
+    const capa = form.querySelector('[data-capa]');
+    if (capa) {
+      capa.hidden = decision.value !== 'PASS';
+      form.elements.corrective.required = form.elements.preventive.required = !capa.hidden;
+    }
+    form.elements.notes.required = decision.value !== 'PASS' || !!capa;
     const confirm = form.querySelector('[data-scrap-confirm]');
     if (confirm) {
       confirm.hidden = decision.value !== 'SCRAP';
@@ -586,3 +591,29 @@ if (location.search.includes('_flash=')) {
   clean.searchParams.delete('_flash');
   history.replaceState(history.state, '', clean);
 }
+
+// Buying advice stays opt-in. Keep the estimate in step with edited quantities.
+document.querySelectorAll('[data-advice]').forEach(function (form) {
+  var total = form.querySelector('[data-order-estimate]');
+  if (!total) return;
+  var rupees = new Intl.NumberFormat('en-IN', {style: 'currency', currency: 'INR'});
+  function updateEstimate() {
+    var sum = 0, unknown = 0, count = 0;
+    form.querySelectorAll('.advice-qty').forEach(function (input) {
+      var row = input.closest('tr');
+      var rate = +row.dataset.rate;
+      var qty = Math.max(0, +input.value);
+      row.querySelector('[data-estimate]').textContent = rate > 0 ? 'Est. ' + rupees.format(rate * qty) : 'Rate unknown';
+      var cover = row.querySelector('[data-cover]');
+      if (cover) cover.textContent = ((+row.dataset.position + qty) / +row.dataset.use).toFixed(1) + ' days after supply';
+      if (row.querySelector('input[type=checkbox]').checked) {
+        count++;
+        if (rate > 0) sum += rate * qty;
+        else unknown++;
+      }
+    });
+    total.textContent = count ? count + ' selected · ' + (unknown ? unknown + ' missing rates' : rupees.format(sum) + ' before GST') : '';
+  }
+  form.addEventListener('input', updateEstimate);
+  updateEstimate();
+});

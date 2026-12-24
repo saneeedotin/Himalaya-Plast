@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace App\Controllers;
 
 use App\Core\Db;
+use App\Core\Csv;
 
 /** Receivables (with ageing) and payables. */
 final class LedgerController extends Controller
@@ -13,6 +14,7 @@ final class LedgerController extends Controller
     public function receivables(): void
     {
         $sets = Db::call('sp_receivables', [$this->uid()]);
+        $this->export('receivables', $sets[0] ?? []);
         $buckets = [];
         foreach ($sets[1] ?? [] as $b) {
             $buckets[$b['aging_bucket']] = $b;
@@ -22,6 +24,16 @@ final class LedgerController extends Controller
 
     public function payables(): void
     {
-        $this->render('ledgers/payables', ['title' => 'Payables', 'rows' => Db::rows('sp_payables', [$this->uid()])]);
+        $rows = Db::rows('sp_payables', [$this->uid()]);
+        $this->export('payables', $rows);
+        $this->render('ledgers/payables', ['title'=>'Payables','rows'=>$rows]);
+    }
+
+    private function export(string $name, array $rows): void
+    {
+        if (($_GET['format'] ?? '') !== 'csv' || !$rows) return;
+        foreach ($rows as &$row) unset($row['id'], $row['supplier_id'], $row['customer_id']);
+        unset($row);
+        Csv::send($name.'_'.date('Y-m-d').'.csv',array_keys($rows[0]),array_map('array_values',$rows));
     }
 }

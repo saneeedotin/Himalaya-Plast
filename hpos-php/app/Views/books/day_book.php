@@ -22,7 +22,7 @@ $totalDr = $totalCr = 0.0; ?>
   <tbody class="voucher-group">
     <?php foreach ($v['lines'] as $n => $l): $totalDr += (float) $l['debit']; $totalCr += (float) $l['credit']; ?>
     <tr>
-      <td><?= $n === 0 ? e(substr((string) $h['voucher_date'], 0, 10)) : '' ?></td>
+      <td><?= $n === 0 ? e(fmt_date($h['voucher_date'])) : '' ?></td>
       <td><?php if ($n === 0): ?><a href="<?= e(url('/books/vouchers/' . $id)) ?>"><?= e($h['voucher_number']) ?></a> <span class="muted"><?= e($types[$h['voucher_type']] ?? $h['voucher_type']) ?></span><?php if ($h['status'] === 'REVERSED'): ?> <?= pill('Reversed', 'fail') ?><?php endif; ?><?php endif; ?></td>
       <td><?= e($l['account_name']) ?><?php if ($l['party_name']): ?> <span class="muted">(<?= e($l['party_name']) ?>)</span><?php endif; ?></td>
       <td class="num"><?= (float) $l['debit'] > 0 ? e(fmt_num($l['debit'])) : '' ?></td>

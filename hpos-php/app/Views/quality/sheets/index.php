@@ -26,7 +26,7 @@ $q = static fn (array $extra): string => '/quality/sheets' . (($keep = array_fil
       <td><?= e($s['batch_number']) ?></td>
       <td><?= e($s['item_code']) ?> <span class="muted"><?= e($s['item_name']) ?></span></td>
       <td><?= e($s['die_code'] ?: '-') ?></td>
-      <td><?= e(substr((string) $s['mfg_date'], 0, 10)) ?></td>
+      <td><?= e(fmt_date($s['mfg_date'])) ?></td>
       <td><?= pill($s['status'] === 'OPEN' ? 'Open' : 'Closed', $s['status'] === 'OPEN' ? 'warn' : 'ok') ?></td>
       <td class="num"><?= (int) $s['readings'] ?></td>
       <td class="num"><?= (int) $s['out_of_range'] > 0 ? pill((string) (int) $s['out_of_range'], 'fail') : '0' ?></td>

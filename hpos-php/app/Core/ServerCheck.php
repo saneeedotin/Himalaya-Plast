@@ -85,7 +85,9 @@ final class ServerCheck
             $names = $pdo->query("SELECT LOWER(routine_name) FROM information_schema.routines WHERE routine_schema = DATABASE() AND routine_type = 'PROCEDURE'")->fetchAll(\PDO::FETCH_COLUMN);
             $missing = array_diff(['sp_order_step', 'sp_release_order', 'sp_qc_daily_open', 'sp_packing_get', 'sp_packing_finish',
                 'sp_order_detail_page','sp_order_journey_page','sp_packing_get_page','sp_packing_shipment','sp_run_detail_page','sp_production_cartons_page',
-                'sp_carton_material_save','sp_run_transfers','sp_delivery_note_page','sp_search_records',
+                'sp_carton_material_save','sp_carton_standard_save','sp_run_retain','sp_run_transfers','sp_delivery_note_page','sp_search_records',
+                'sp_training_order','sp_check_po_reference','sp_calendar_save','sp_qc_release_check','sp_apply_advances','sp_bill_save','sp_customer_save_terms','sp_buying_pack_save',
+                'sp_bill_shipment','sp_bill_missing_note','sp_shipment_details','sp_shipment_references','sp_operations_report',
                 'sp_check_booking','sp_replace_scrap','sp_shortage_draft','sp_note_transport','sp_push_record',
                 'sp_collection_page','sp_collection_lookup','sp_collection_archive','sp_collection_list','sp_collection_save','sp_collection_upload','sp_collection_file','sp_collection_reminders'], $names);
             $add('Stored procedures', count($names) > 50 && !$missing ? self::OK : self::FAIL,

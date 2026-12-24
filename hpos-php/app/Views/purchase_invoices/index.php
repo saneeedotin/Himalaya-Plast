@@ -21,8 +21,8 @@ $statuses = App\Controllers\InvoiceController::STATUSES; ?>
     <tr>
       <td><a href="<?= e(url('/purchase-invoices/' . $i['id'])) ?>"><?= e($i['invoice_number']) ?></a></td>
       <td><?= e($i['supplier_name']) ?></td>
-      <td><?= e(substr((string) $i['invoice_date'], 0, 10)) ?></td>
-      <td><?= e(substr((string) $i['due_date'], 0, 10)) ?></td>
+      <td><?= e(fmt_date($i['invoice_date'])) ?></td>
+      <td><?= e(fmt_date($i['due_date'])) ?></td>
       <td><?= status_pill($i['status']) ?></td>
       <td class="num"><?= e(fmt_num($i['total_amount'])) ?></td>
       <td class="num"><?= e(fmt_num($i['outstanding'])) ?></td>

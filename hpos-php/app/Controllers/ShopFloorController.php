@@ -83,7 +83,7 @@ final class ShopFloorController extends Controller
             'title' => ($store ? 'Issue material' : 'Production') . ' · ' . $job['work_order_number'],
             'job' => $job, 'store' => $store, 'needs' => $sets[1] ?? [], 'lots' => $lots, 'held' => $held,
             'issuePlan' => $this->issuePlan($sets[1] ?? [], $lots),
-            'page'=>$page, 'serial'=>$serial, 'previousBox'=>$sets[7][0] ?? null,
+            'page'=>$page, 'serial'=>$serial, 'previousBox'=>$sets[7][0] ?? null, 'retained'=>$sets[8] ?? [],
             'moves' => $sets[4] ?? [], 'boxes' => $sets[5] ?? [], 'entries' => $sets[6] ?? [],
         ]);
     }
@@ -155,7 +155,36 @@ final class ShopFloorController extends Controller
         redirect('/job-cards/' . $p['id'] . '/run');
     }
 
+    public function retain(array $p): void
+    {
+        $release = $this->nul('release');
+        if (($release !== null && !ctype_digit($release)) || mb_strlen($this->str('location'))>150) {
+            throw new AppError('Check the storage location or lot.');
+        }
+        Db::call('sp_run_retain', [$this->uid(), $p['id'], $this->revision(), $this->nul('kind'),
+            $release === null ? $this->quantity('stored_m') : null, $this->nul('location'), $release]);
+        Flash::success($release === null ? 'Stored against this batch.' : 'Metres available for boxing on this run.');
+        redirect('/job-cards/' . $p['id'] . '/run#cartons');
+    }
+
     public function carton(array $p): void
+    {
+        if (($_SERVER['HTTP_ACCEPT'] ?? '') === 'application/json') {
+            header('Content-Type: application/json');
+            try {
+                echo json_encode($this->saveCarton($p), JSON_THROW_ON_ERROR);
+            } catch (AppError $e) {
+                http_response_code(422);
+                echo json_encode(['error'=>$e->getMessage()]);
+            }
+            return;
+        }
+        $row = $this->saveCarton($p);
+        Flash::success($row['serial'] . ($this->nul('void_serial') ? ' voided. Its metres are available again.' : ' recorded.'));
+        redirect('/job-cards/' . $p['id'] . '/run#cartons');
+    }
+
+    private function saveCarton(array $p): array
     {
         $void = $this->nul('void_serial');
         if (mb_strlen($this->str('printed')) > 60 || mb_strlen($this->str('reason')) > 200) {
@@ -164,8 +193,7 @@ final class ShopFloorController extends Controller
         $row = Db::row('sp_run_carton', [$this->uid(), $p['id'], $this->revision(), $this->nul('printed'),
             $void ? null : $this->quantity('metres'), $void ? null : $this->quantity('weight'),
             $void, $this->nul('reason')]);
-        Flash::success($row['serial'] . ($void ? ' voided. Its metres are available again.' : ' recorded for packing review.'));
-        redirect('/job-cards/' . $p['id'] . '/run#cartons');
+        return $row;
     }
 
     /** Add metres or kg of scrap to a job card. */

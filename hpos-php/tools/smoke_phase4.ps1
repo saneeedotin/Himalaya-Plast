@@ -103,6 +103,26 @@ try {
   Ok 'an old submit request cannot reopen a received order' ((Flash-Of (Get-Page $s "/purchase-orders/$po1").Content) -match 'status has changed')
   Ok 'GRN: listed' ((Get-Page $s '/stock/receive').Content -match 'GRN-\d{4}-\d{5}')
 
+  # Receive once, prefill the bill from accepted quantities, retry the same submission safely.
+  $billPage = "/purchase-invoices/new?receipt=$grn"
+  Ok 'bill: receipt links to a new bill' ((Get-Page $s "/receipts/$grn").Content.Contains($billPage))
+  $billForm = (Get-Page $s $billPage).Content
+  $key = [regex]::Match($billForm,'name="request_key" value="([a-f0-9]{32})"').Groups[1].Value
+  Ok 'bill: supplier, material, quantity and receipt rate are prefilled' ($key -and $billForm.Contains('value="' + $sup + '" selected') -and $billForm.Contains('value="' + $ids.rm + '" selected') -and $billForm -match 'name="qty\[\]" type="number" value="20(\.0+)?"' -and $billForm -match 'name="rate\[\]" type="number" value="100(\.0+)?"')
+  $billData = @(@('request_key',$key),@('receipt_id',$grn),@('supplier_id',$sup),@('item_id[]',$ids.rm),@('rate[]','100'),@('tax_rate[]','18'),@('post_now','1'))
+  $invalidBill = Post $s $billPage '/purchase-invoices' ($billData + (, @('qty[]','21')))
+  Ok 'bill: too many units refused with form values intact' ($invalidBill.StatusCode -eq 422 -and $invalidBill.Content -match 'remaining accepted quantity' -and $invalidBill.Content.Contains('value="' + $key + '"') -and $invalidBill.Content.Contains('value="21"'))
+  $billData += , @('qty[]','20')
+  $savedBill = Post $s $billPage '/purchase-invoices' $billData
+  Ok 'bill: corrected lines save and redirect' ($savedBill.StatusCode -eq 303 -and $savedBill.Location -match '/purchase-invoices/[0-9a-f-]{36}')
+  $linkedBill = (Get-Page $s $savedBill.Location).Content
+  Ok 'bill: posted once with PO and GRN references' ($linkedBill.Contains("/purchase-orders/$po1") -and $linkedBill.Contains("/receipts/$grn") -and $linkedBill -match 'Unpaid' -and $linkedBill -match '2,360.00')
+  $retriedBill = Post $s $billPage '/purchase-invoices' $billData
+  Ok 'bill: retry opens same bill and inventory is unchanged' ($retriedBill.Location -eq $savedBill.Location -and (Stock $ids.rm) -match '^40')
+  Ok 'bill: retry confirms prior posting' ((Flash-Of (Get-Page $s $retriedBill.Location).Content) -match 'already posted')
+  Ok 'bill: another bill cannot charge this receipt again' ((Get-Page $s $billPage).Content -match 'No unbilled goods left')
+  Ok 'bill: posted amount reaches payables' ((Get-Page $s '/payables').Content -match '2,360.00')
+
   # Receive a separate loose lot for the scrap tests.
   Post $s '/stock/receive' '/stock/receive' @(@('item_code', "RS$tag"), @('bags', '1'), @('qty', '10')) | Out-Null
   Ok 'loose materials: stock is 10' ((Stock $ids.rs) -match '^10')
@@ -125,6 +145,7 @@ try {
   $card = ($board -split '<section class="card floor-card">') | Where-Object { $_ -match "WS$tag" } | Select-Object -First 1
   $jc = [regex]::Match($card, '/job-cards/([0-9a-f-]{36})/status').Groups[1].Value
   $today = (Get-FactoryTime).ToString('yyyy-MM-dd')
+  if ((Get-FactoryTime).DayOfWeek -eq 'Sunday') { $today = (Get-FactoryTime).AddDays(1).ToString('yyyy-MM-dd') }
   Post $s "/job-cards/$jc/plan" "/job-cards/$jc/plan" @(@('workstation_id', $ws), @('planned_start', $today), @('planned_end', $today)) | Out-Null
   Post $s '/shop-floor' "/job-cards/$jc/status" @(@('status', 'ACTIVE'), @('back', '/shop-floor')) | Out-Null
   Post $s '/shop-floor' '/production/log' @(@('job_card_id', $jc), @('type', 'METERS'), @('amount', '100'), @('back', '/shop-floor')) | Out-Null
@@ -273,7 +294,8 @@ try {
   Ok 'Dispatch: can read delivery notes and print labels' ((Get-Page $disp "/dispatch/$dn").StatusCode -eq 200 -and (Get-Page $disp "/dispatch/$dn/labels").StatusCode -eq 200)
   Ok 'Dispatch: no purchase orders' ((Get-Page $disp '/purchase-orders').StatusCode -eq 403)
   $r = Post $disp "/dispatch/$dn" "/dispatch/$dn/transport" @(@('transporter', "By Dispatch $tag"), @('vehicle', 'GJ05XX0001'), @('lr', 'LR1'))
-  Ok 'Dispatch: can record transport details (Dispatch right, not an order right)' ($r.StatusCode -eq 303 -and (Get-Page $disp "/dispatch/$dn").Content -match "By Dispatch $tag")
+  $locked = (Get-Page $disp "/dispatch/$dn").Content
+  Ok 'Dispatch: transport locked after departure' ($locked -match "Fast Cargo $tag" -and $locked -notmatch "By Dispatch $tag" -and $locked -notmatch 'name="vehicle"')
   $r = Post $disp "/orders/$A" "/orders/$A/confirm" @(, @('approval_method', 'EMAIL'))
   Ok 'Dispatch: cannot confirm or change an order (403)' ($r.StatusCode -eq 403)
   $r = Post $disp "/orders/$A" "/orders/$A/status" @(, @('status', 'CANCELLED'))

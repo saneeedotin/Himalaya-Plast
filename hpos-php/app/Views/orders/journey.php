@@ -33,7 +33,7 @@ $owner = $po['owner_name'] ?: 'the designated owner';
       → <a href="<?= e(url('/quotations/' . $sourceQuote['id'])) ?>"><?= e($sourceQuote['quote_number']) ?> · v<?= (int)$sourceQuote['revision'] ?></a></p>
     <details<?= $status === 'PENDING_APPROVAL' ? ' open' : '' ?>>
       <summary>Quoted specifications and terms</summary>
-      <p><?= e($sourceQuote['customer_name']) ?> · Delivery <?= e($sourceQuote['delivery_date']) ?></p>
+      <p><?= e($sourceQuote['customer_name']) ?> · Delivery <?= e(fmt_date($sourceQuote['delivery_date'])) ?></p>
       <ul>
         <?php foreach ($quotedLines as $line): ?>
           <li><?= e($line['code'] . ' · ' . $line['specification']) ?> · <?= e(trim_zeros($line['qty'])) ?> m × ₹<?= e(fmt_num($line['rate'])) ?></li>
@@ -74,7 +74,7 @@ $owner = $po['owner_name'] ?: 'the designated owner';
       </form>
     </details><?php endif; ?>
   <?php elseif ($status === 'PENDING_APPROVAL'): ?>
-    <p>PO dated <b><?= e($po['po_date']) ?></b> · Awaiting <?= e($owner) ?>’s decision. Approval reduces available stock using the product recipes. Physical stock changes during production.</p>
+    <p>PO dated <b><?= e(fmt_date($po['po_date'])) ?></b> · Awaiting <?= e($owner) ?>’s decision. Approval reduces available stock using the product recipes. Physical stock changes during production.</p>
     <?php if ($po['is_owner'] && $canUpdate): ?>
     <form method="post" action="<?= $stepUrl ?>">
       <?= $stepFields ?>
@@ -90,7 +90,7 @@ $owner = $po['owner_name'] ?: 'the designated owner';
     <?php if ($material): ?><p class="muted">These materials count against available stock under Approved POs. Release moves them to Reserved.</p><?php endif; ?>
     <?php if ($po['plan_note']): ?><p><b><?= e($po['priority']) ?> priority</b> · <?= e($po['plan_note']) ?></p><?php endif; ?>
     <?php foreach ($slots as $s): ?>
-      <p><?= e($s['code'] . ' · ' . $s['machine'] . ($s['die'] ? ' / ' . $s['die'] : '') . ' · ' . $s['start_day'] . ' – ' . $s['end_day']) ?></p>
+      <p><?= e($s['code'] . ' · ' . $s['machine'] . ($s['die'] ? ' / ' . $s['die'] : '') . ' · ' . fmt_date($s['start_day']) . ' – ' . fmt_date($s['end_day'])) ?></p>
     <?php endforeach; ?>
     <?php if (can('WorkOrders','read')): ?>
       <p><a class="btn <?= $slots ? '' : 'btn-primary' ?>" href="<?= e(url("/planning/orders/$id")) ?>"><?= $slots ? 'Edit plan and check materials' : 'Plan order and check materials' ?></a></p>
@@ -124,7 +124,7 @@ $owner = $po['owner_name'] ?: 'the designated owner';
   <?php elseif ($stage): ?>
     <p><?= e([1=>'Sales · Record the customer requirement.',2=>'Sales · Awaiting the customer PO.',3=>'Sales · Review the PO.',
       6=>'Production · Review the work orders and job cards below.',7=>'QC · Inspect the latest output for each batch.',
-      8=>'Packing · Verify released quantities and carton labels.',9=>'Dispatch · Check transport and loaded cartons.',
+      8=>'Packing · Review exceptions and prepare the shipment.',9=>'Dispatch · Check transport and loaded cartons.',
       10=>'Accounts · Review the invoice and payment records below.'][$stage] ?? '') ?></p>
   <?php else: ?><p>See the order history for the last decision.</p><?php endif; ?>
   </div>

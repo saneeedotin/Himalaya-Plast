@@ -24,8 +24,10 @@ try {
   Ok 'advice: the All tab also lists materials that are fine' (([regex]::Matches($all.Content, 'pill pill-ok">OK<')).Count -ge 1)
 
   # ticking lines
-  $row = [regex]::Match($r.Content, 'name="item\[\]" value="([0-9a-f-]{36})" checked')
-  Ok 'advice: an Order-now material is ticked by default with a suggested quantity' ($row.Success -and $r.Content -match 'name="qty\[[0-9a-f-]{36}\]"')
+  $row = [regex]::Match($r.Content, 'name="item\[\]" value="([0-9a-f-]{36})"')
+  Ok 'advice: even urgent lines start unticked' ($r.Content -notmatch 'name="item\[\]"[^>]+checked')
+  Ok 'advice: calculations, cover and estimated costs appear' ($r.Content -match 'How this was calculated' -and $r.Content -match 'cover days' -and $r.Content -match 'data-estimate')
+  Ok 'advice: materials can be selected with a suggested quantity' ($row.Success -and $r.Content -match 'name="qty\[[0-9a-f-]{36}\]"')
   $item = $row.Groups[1].Value
   $sup = [regex]::Match($r.Content, '<option value="([0-9a-f-]{36})"').Groups[1].Value
   $before = (Get-Page $s '/purchase-orders').Content

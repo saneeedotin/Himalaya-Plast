@@ -63,7 +63,7 @@ try {
   $inv = New-InvoiceFixture $null $A $today $null
   $r = Get-Page $s "/invoices/$inv"
   Ok 'invoice: lines copied, CGST+SGST split for a same-state customer' ($r.Content -match 'Draft' -and $r.Content -match '4,000.00' -and $r.Content -match '360.00' -and $r.Content -match '4,720.00' -and $r.Content -match '<dt>CGST</dt>' -and $r.Content -notmatch '<dt>IGST</dt>')
-  $due = (Get-FactoryTime).AddDays(45).ToString('yyyy-MM-dd')
+  $due = (Get-FactoryTime).AddDays(45).ToString('dd MMM yyyy', [cultureinfo]::InvariantCulture)
   Ok 'invoice: due date follows the 45-day credit setting' ($r.Content -match "<dt>Due</dt><dd>$due")
   Set-InvoiceFixtureLines $inv $ids.fg 100 50 12
   $r = Get-Page $s "/invoices/$inv"
@@ -172,7 +172,7 @@ try {
   $xml = $null; try { $xml = [xml]$xmlText } catch {}
   Ok 'Tally: a download that is well-formed XML even with & and < in the party name' ($d.StatusCode -eq 200 -and $d.Type -match 'xml' -and $xml -ne $null -and $xml.ENVELOPE.BODY.IMPORTDATA.REQUESTDATA.TALLYMESSAGE.VOUCHER.PARTYLEDGERNAME -eq "Local & Sons <$tag>")
   $v = $xml.ENVELOPE.BODY.IMPORTDATA.REQUESTDATA.TALLYMESSAGE.VOUCHER
-  Ok 'Tally: Sales voucher, party debited and sales credited by 4,000' ($v.VCHTYPE -eq 'Sales' -and $v.VOUCHERNUMBER -match '^HP-INV-' -and $v.'ALLLEDGERENTRIES.LIST'.AMOUNT -eq '-4000.00' -and $v.'ALLINVENTORYENTRIES.LIST'.AMOUNT -eq '4000.00')
+  Ok 'Tally: posted invoice, taxable 5,000 plus 600 GST' ($v.VCHTYPE -eq 'Sales' -and $v.VOUCHERNUMBER -match '^INV-' -and $v.'ALLLEDGERENTRIES.LIST'[0].AMOUNT -eq '-5600.00' -and $v.'ALLINVENTORYENTRIES.LIST'.AMOUNT -eq '5000.00' -and $v.'ALLLEDGERENTRIES.LIST'[1].AMOUNT -eq '300.00' -and $v.'ALLLEDGERENTRIES.LIST'[2].AMOUNT -eq '300.00')
   Ok 'Tally: company name comes from the settings' ($xml.ENVELOPE.BODY.IMPORTDATA.REQUESTDESC.STATICVARIABLES.SVCURRENTCOMPANY -eq "Test Co $tag")
   $r = (Download $s '/exports/tally?order=not-an-id')
   Ok 'export: a bad order id is refused, not a crash' ($r.StatusCode -eq 400)

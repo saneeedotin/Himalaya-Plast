@@ -8,7 +8,8 @@ declare(strict_types=1);
  * ledger, permissions).
  *
  *   php tools/scenario_test.php
- *   php tools/scenario_test.php --carton-scale   (stop after 1,080 cartons on one run)
+ *   php tools/scenario_test.php --carton-scale   (seal 1,929 cartons on one run)
+ *   php tools/scenario_test.php --carton-browser (seed carton_smoke.cjs)
  *
  * Writes test rows with random codes. Refuses to run unless the database name ends in _scratch or _test.
  */
@@ -289,23 +290,14 @@ $configure($tape,0.025);
 refuses('BOM cannot charge for a box twice',fn()=>Db::callOut('sp_bom_save',[$admin,null,'Duplicate packaging',$fg,1,0,
     json_encode([['rmItemId'=>$boxItem,'qtyPerUnit'=>1]])]),'carton material');
 refuses('changing tape units would invalidate packaging',fn()=>Db::callOut('sp_item_save',[$admin,$tape,"TAPE-$tag",'Tape','PACKAGING','Meter',null,40,0,null]),'stock unit');
-Db::callOut('sp_stock_adjust',[$admin,$boxItem,'IN',10,'OPENING','packaging test',$ip]);
+Db::row('sp_stock_receive_rm_bag',[$admin,null,"BOX-$tag",10]);
+check('receive packaging directly into stock',stock($boxItem)===10.0);
+Db::call('sp_carton_standard_save',[$admin,$fg,150,5.205]);
+refuses('per-product size enforced',fn()=>$makeBox(0,151,'R-36'),'carton size');
+refuses('oversized carton specification rejected',fn()=>Db::call('sp_carton_standard_save',[$admin,$fg,60000,5]),'900');
 refuses('missing tape rolls back the entire carton',fn()=>$makeBox(0,150,'R-36'),'Insufficient packaging');
 check('no box lost on rollback',stock($boxItem)===10.0);
 Db::callOut('sp_stock_adjust',[$admin,$tape,'IN',1,'OPENING','packaging test',$ip]);
-if (in_array('--carton-scale', $argv, true)) {
-    Db::callOut('sp_stock_adjust',[$admin,$boxItem,'IN',1070,'OPENING','scale test',$ip]);
-    Db::callOut('sp_stock_adjust',[$admin,$tape,'IN',26,'OPENING','scale test',$ip]);
-    for ($i=0; $i<1080; $i++) {
-        $makeBox($i,0.4,"R-$i");
-    }
-    check('1080 cartons use 1080 boxes and 27 rolls',stock($boxItem)===0.0 && stock($tape)===0.0);
-    check('run has 80 cartons on page 11',count(Db::call('sp_run_detail_page',[$admin,$jc,0,1000,null])[5])===80);
-    check('packing has 80 cartons on page 11',count(Db::call('sp_packing_get_page',[$admin,$orderA,1000])[3])===80);
-    check('buying counts the boxes used',num(one('SELECT used_30d FROM v_rm_usage WHERE item_id=?',[$boxItem]))===1080.0);
-    printf("\n%d passed, %d failed\n", $pass, $fail);
-    exit($fail === 0 ? 0 : 1);
-}
 $a1=step('record first production carton',fn()=>$makeBox(0,150,'R-36'));
 $a2=step('record second production carton',fn()=>$makeBox(1,150,'R-37'));
 check('two cartons use two boxes and fractional tape',stock($boxItem)===8.0 && stock($tape)===0.95);
@@ -314,21 +306,46 @@ $seal=fn($count,$storage=null,$split=null)=>Db::callOut('sp_packing_finish',[$ad
 refuses('packing is blocked until QC passes the batch',fn()=>$verify($a1,150),'QC must pass');
 check('failed packing creates no delivery note', (int) one('SELECT COUNT(*) FROM delivery_notes WHERE sales_order_id = ?', [$orderA]) === 0);
 $readings = ['PIN'=>'4.02','WIDTH'=>'12.04','LEG'=>'1.5','WEIGHT'=>'75.2','FITTING'=>'OK'];
-$inspect = function($job,$decision,$values,$note='',$serial=null,$row=null,$rev=null) use ($admin) {
+$inspect = function($job,$decision,$values,$note='',$serial=null,$row=null,$rev=null,$actor=null) use ($admin) {
     $batch=one('SELECT batch_id FROM v_run_summary WHERE job_card_id=?',[$job]);
     $rev ??= one('SELECT revision FROM v_qc_batches WHERE batch_id=?',[$batch]);
-    return Db::callOut('sp_qc_decide',[$admin,$batch,$rev,$job,$serial,$row,5,json_encode((object)$values),$decision,$note])[0];
+    return Db::callOut('sp_qc_decide',[$actor ?? $admin,$batch,$rev,$job,$serial,$row,5,json_encode((object)$values),$decision,$note])[0];
 };
 step('QC pass', fn () => $inspect($jc,'PASS',$readings));
 check('QC report stored for the batch', (int) one('SELECT COUNT(*) FROM quality_inspections WHERE batch_number = ? AND status = ?', [$fgBatch, 'PASS']) === 1);
 
+if (in_array('--carton-browser', $argv, true)) {
+    if ($fail) exit(1);
+    echo "Carton browser job $jc for order $orderA\n";
+    exit(0);
+}
+if (in_array('--carton-scale', $argv, true)) {
+    // Two pre-pass cartons plus 1,927 after QC, including a short final carton.
+    Db::row('sp_stock_receive_rm_bag',[$admin,null,"BOX-$tag",1919]);
+    Db::callOut('sp_stock_adjust',[$admin,$tape,'IN',47.225,'OPENING','scale test',$ip]);
+    for ($i=2; $i<1929; $i++) {
+        $makeBox($i, $i===2 ? 7.4 : 0.1,"S-$i");
+    }
+    check('1929 cartons use 1929 boxes and 48.225 rolls',stock($boxItem)===0.0 && stock($tape)===0.0);
+    check('run has 29 cartons on page 20',count(Db::call('sp_run_detail_page',[$admin,$jc,0,1900,null])[5])===29);
+    $page=Db::call('sp_packing_get_page',[$admin,$orderA,1900]);
+    check('packing has 29 cartons on page 20',count($page[3])===29);
+    check('full shipment ready with no packing checks', (int)$page[1][0]['ready_count']===1929 && num($page[1][0]['ready_m'])===500.0);
+    check('buying counts the boxes used',num(one('SELECT used_30d FROM v_rm_usage WHERE item_id=?',[$boxItem]))===1929.0);
+    $note=step('prepare 1929 cartons without rekeying',fn()=>$seal(1929));
+    check('all labels created once', (int)one('SELECT COUNT(*) FROM carton_labels WHERE delivery_note_id=?',[$note])===1929);
+    printf("\n%d passed, %d failed\n", $pass, $fail);
+    exit($fail === 0 ? 0 : 1);
+}
+
 echo "\n== Pack and dispatch\n";
+check('QC releases both cartons automatically', (int)Db::call('sp_packing_get',[$admin,$orderA])[1][0]['ready_count']===2);
 refuses('unrecognised serial rejected',fn()=>$verify('NO-BOX',150),'Serial is missing');
 refuses('wrong length rejected',fn()=>$verify($a1,149.999),'differs');
 refuses('wrong weight rejected',fn()=>$verify($a1,150,5.206),'differs');
 step('check printed serial',fn()=>$verify('R-36',150));
 refuses('duplicate verification rejected',fn()=>$verify($a1,150),'already verified');
-refuses('unchecked cartons block packing',fn()=>$seal(1,'Rack 1','Urgent'),'Check all cartons');
+refuses('even automatic cartons require correct shipment count',fn()=>$seal(1,'Rack 1','Urgent'),'Physical carton count');
 step('verify second carton for storage',fn()=>$verify($a2,150,5.205,'KEEP'));
 $balance=Db::call('sp_packing_get',[$admin,$orderA])[1][0];
 check('separate loose and set aside balances',num($balance['loose_m'])===200.0 && num($balance['kept_m'])===150.0);
@@ -344,17 +361,26 @@ $dispatchRoles=array_column(Db::rows('sp_role_list',[$admin]),'id','name');
 $packer=step('create dispatch user',fn()=>Db::callOut('sp_user_create',[$admin,"pack.$tag@test.local","Dispatch $tag",Auth::hash('Dispatch-Pass-123'),null,json_encode([$dispatchRoles['Dispatch']]),$ip])[0]);
 refuses('dispatch staff cannot approve a split',fn()=>Db::callOut('sp_packing_finish',[$packer,$orderA,2,'Rack 1','Urgent']),'assigned owner');
 refuses('verified carton cannot be voided',fn()=>Db::call('sp_run_carton',[$admin,$jc,2,null,null,null,$a1,'Test']),'reopen');
-step('QC hold after verification',fn()=>$inspect($jc,'PENDING',[],'Recheck'));
+$capa = ['_capa'=>['corrective'=>'Replace damaged sample','preventive'=>'Check alignment before startup']];
+refuses('hold needs a real measurement',fn()=>$inspect($jc,'PENDING',[],'Recheck'),'measurement');
+$heldReport=step('QC hold after verification',fn()=>$inspect($jc,'PENDING',['PIN'=>'4.05'],'Recheck'));
+$inspector=Db::callOut('sp_user_create',[$admin,"inspect.$tag@test.local","Inspector $tag",Auth::hash('Inspect-Pass-123'),null,json_encode([$dispatchRoles['QC']]),$ip])[0];
+refuses('ordinary QC user cannot release a hold',fn()=>$inspect($jc,'PASS',$readings+$capa,'Rechecked',null,null,null,$inspector),'supervisor');
+refuses('supervisor must record CAPA',fn()=>$inspect($jc,'PASS',$readings,'Rechecked'),'CAPA');
 refuses('QC hold stops delivery note creation',fn()=>$seal(2,'Rack 1','Urgent'),'QC must pass');
 check('failed packing leaves no draft',!one('SELECT COUNT(*) FROM delivery_notes WHERE sales_order_id=?',[$orderA]));
-step('QC approves again for packing',fn()=>$inspect($jc,'PASS',$readings));
+$releaseReport=step('QC approves again for packing',fn()=>$inspect($jc,'PASS',$readings+$capa,'Rechecked against limits'));
+check('CAPA is linked to the hold and visible on the signed report',
+    one('SELECT prior_id FROM qc_capa WHERE release_id=?',[$releaseReport])===$heldReport
+    && Db::row('sp_qc_report',[$admin,$releaseReport])['preventive_action']===$capa['_capa']['preventive']);
 refuses('loose stock needs a location',fn()=>$seal(2,null,'Customer request'),'stored');
 $later=step('record another carton before the truck leaves',fn()=>$makeBox(2,100,'R-38'));
+step('defer an automatic carton without rekeying',fn()=>$verify($later,null,null,'DEFER'));
 $partial=fn($actor,$reason)=>Db::callOut('sp_packing_shipment',[$actor,$orderA,2,'Rack 1',$reason,1])[0];
-refuses('only owner can ship while cartons remain unchecked',fn()=>$partial($packer,'Urgent'),'assigned owner');
-refuses('owner must explain leaving unchecked cartons',fn()=>$partial($admin,null),'assigned owner');
+refuses('only owner can ship while cartons remain deferred',fn()=>$partial($packer,'Urgent'),'assigned owner');
+refuses('owner must explain leaving deferred cartons',fn()=>$partial($admin,null),'assigned owner');
 $firstNote=step('owner approves split shipment',fn()=>$partial($admin,'Customer request'));
-check('unchecked carton remains in retained stock',num(one('SELECT leftover_m FROM packing_slips WHERE note_id=?',[$firstNote]))===200.0
+check('deferred carton remains in retained stock',num(one('SELECT leftover_m FROM packing_slips WHERE note_id=?',[$firstNote]))===200.0
     && !one('SELECT label_id FROM packing_checks WHERE serial=?',[$later]));
 $packed=Db::call('sp_delivery_note_get',[$admin,$firstNote]);
 $c1=$packed[1][0] ?? null;
@@ -364,11 +390,19 @@ check('packing does not deduct stock',stock($fg)===500.0);
 refuses('no duplicate notes',fn()=>$seal(2),'existing delivery');
 refuses('no adding unverified cartons',fn()=>Db::row('sp_carton_quick_serialize',[$admin,$orderA,150,null]),'verified packing');
 if ($c1 && $c2) {
-    step('QC puts the packed batch on hold', fn () => $inspect($jc,'PENDING',[],'Review required'));
+    step('QC puts the packed batch on hold', fn () => $inspect($jc,'PENDING',['PIN'=>'4.05'],'Review required'));
     refuses('loading rechecks batch release', fn () => Db::row('sp_dispatch_scan', [$admin, $c1['carton_code'], 0, null]), 'QC must pass');
     check('blocked scan leaves inventory and carton unchanged', stock($fg) === 500.0
         && (int) one('SELECT scanned FROM carton_labels WHERE carton_code = ?', [$c1['carton_code']]) === 0);
-    step('QC releases the batch again', fn () => $inspect($jc,'PASS',$readings));
+    step('QC releases the batch again', fn () => $inspect($jc,'PASS',$readings+$capa,'Retested before dispatch'));
+    $gstTrial = in_array('--gst', $argv, true);
+    if ($gstTrial) {
+        $priorGstin = one("SELECT setting_value FROM system_settings WHERE setting_key='company_gstin'",[]);
+        Db::call('sp_settings_set',[$admin,'company_gstin','24AAAAA0000A1Z5']);
+        register_shutdown_function(fn()=>Db::call('sp_settings_set',[$admin,'company_gstin',$priorGstin]));
+        $advance=Db::callOut('sp_payment_create',[$admin,'CUSTOMER',$customer,'BANK_TRANSFER','Advance-'.$tag,1000,null,null,null])[0];
+        Db::call('sp_payment_submit',[$admin,$advance]);
+    }
     $s1 = step('scan carton 1', fn () => Db::row('sp_dispatch_scan', [$admin, $c1['carton_code'], 0, null]));
     check('not complete after first scan', (int) ($s1['is_complete'] ?? 1) === 0);
     refuses('DOUBLE SCAN is refused', fn () => Db::call('sp_dispatch_scan', [$admin, $c1['carton_code'], 0, null]), 'ALREADY_SCANNED');
@@ -377,8 +411,8 @@ if ($c1 && $c2) {
     check('complete after last scan', (int) ($s2['is_complete'] ?? 0) === 1);
     check('partial shipment leaves order open', one('SELECT status FROM sales_orders WHERE id = ?', [$orderA]) === 'READY_TO_DISPATCH');
     $a3=step('box remaining production after split',fn()=>$makeBox(3,100,'R-39'));
-    step('verify previously unchecked carton',fn()=>$verify($later,100));
-    step('verify remaining metres',fn()=>$verify($a3,100));
+    step('restore previously deferred carton',fn()=>$verify($later,null,null,'INCLUDE'));
+    check('remaining carton is ready without a manual check', !one('SELECT checked_by FROM packing_checks WHERE serial=?',[$a3]));
     $secondNote = step('pack the remaining 200 m on a new note', fn () => $seal(2));
     step('transport recorded on second note',fn()=>Db::call('sp_note_transport',[$admin,$secondNote,'Road','TEST-2','LR2']));
     check('first transport untouched',one('SELECT vehicle_number FROM delivery_notes WHERE id=?',[$secondNote])==='TEST-2' &&
@@ -387,8 +421,45 @@ if ($c1 && $c2) {
         step('load the final shipment', fn () => Db::row('sp_dispatch_scan', [$admin, $lastCarton['carton_code'], 0, null]));
     }
     check('order A is DISPATCHED', one('SELECT status FROM sales_orders WHERE id = ?', [$orderA]) === 'DISPATCHED');
-    check('a split delivery exports each order line once', count(Db::rows('sp_export_tally', [$admin, $orderA, null])) ===
-        (int) one('SELECT COUNT(*) FROM sales_order_items WHERE sales_order_id = ?', [$orderA]));
+    if ($gstTrial) {
+        $bills=Db::rows('sp_collection_list',[$admin,$orderA]);
+        check('one posted invoice per shipment',count($bills)===2 && count(array_filter(array_column($bills,'invoice_id')))===2);
+        $salesExport=Db::rows('sp_export_bookkeeper',[$admin,$orderA,'SALES_INVOICE']);
+        check('split export uses both posted invoices',count(array_unique(array_column($salesExport,'voucher_no')))===2 && (float)array_sum(array_column($salesExport,'total_amount'))===23600.0);
+        check('split Tally vouchers',count(array_unique(array_column(Db::rows('sp_export_tally',[$admin,$orderA,null]),'voucher_no')))===2);
+        check('split invoices incl GST total 23600', (float)array_sum(array_column($bills,'total'))===23600.0);
+        check('advance applied once across shipments', (float)array_sum(array_column($bills,'balance'))===22600.0);
+        check('first shipment bills 300 m',num(one('SELECT subtotal_amount FROM sales_invoices WHERE delivery_note_id=?',[$firstNote]))===12000.0);
+        check('second shipment bills 200 m',num(one('SELECT subtotal_amount FROM sales_invoices WHERE delivery_note_id=?',[$secondNote]))===8000.0);
+        step('retry invoice safely',fn()=>Db::call('sp_bill_missing_note',[$admin,$firstNote]));
+        check('exactly two invoice vouchers', (int)one("SELECT COUNT(*) FROM gl_vouchers g JOIN sales_invoices s ON s.id=g.source_id WHERE g.source_type='SALES_INVOICE' AND s.sales_order_id=?",[$orderA])===2);
+        refuses('cannot bill same order manually',fn()=>Db::callOut('sp_sales_invoice_create',[$admin,null,$orderA,null,null,null]),'existing invoices');
+        refuses('closed transport locked',fn()=>Db::call('sp_note_transport',[$admin,$secondNote,'X','X','X']),'locked');
+        step('record proof after departure',fn()=>Db::call('sp_shipment_details',[$admin,$secondNote,null,'POD-123']));
+        $shipmentId=one('SELECT id FROM sales_invoices WHERE delivery_note_id=?',[$secondNote]);
+        step('attach issued waybill',fn()=>Db::call('sp_shipment_references',[$admin,$shipmentId,null,'123456789012']));
+        refuses('issued waybill cannot be overwritten',fn()=>Db::call('sp_shipment_references',[$admin,$shipmentId,null,'123456789013']),'overwritten');
+        check('waybill shown on delivery note',Db::call('sp_delivery_note_get',[$admin,$secondNote])[0][0]['eway_bill_number']==='123456789012');
+        check('proof shown on delivery note',Db::call('sp_delivery_note_get',[$admin,$secondNote])[0][0]['pod']==='POD-123');
+        Db::pdo()->beginTransaction();
+        try {
+            Db::pdo()->prepare("UPDATE customers SET name='Edited after shipment',gstin='27ABCDE1234F1Z5'
+                WHERE id=(SELECT customer_id FROM sales_invoices WHERE id=?)")->execute([$shipmentId]);
+            $posted=array_column(Db::rows('sp_gst_sales_register',[$admin,null,null]),null,'id')[$shipmentId];
+            $issued=Db::row('sp_sales_invoice_get',[$admin,$shipmentId]);
+            $export=Db::rows('sp_export_bookkeeper',[$admin,$orderA,'SALES_INVOICE'])[0];
+            check('posted invoice and GST register keep original buyer', $posted['party']===$issued['customer_name']
+                && $posted['party']!=='Edited after shipment' && $posted['gstin']===$issued['customer_gstin']);
+            check('issued buyer details retained on export and delivery note', $export['party_name']===$posted['party']
+                && $export['gstin']===($posted['gstin'] ?: 'Unregistered')
+                && Db::call('sp_delivery_note_get',[$admin,$secondNote])[0][0]['customer_gstin']===$posted['gstin']);
+        } finally {
+            Db::pdo()->rollBack();
+        }
+        echo "$pass passed, $fail failed\n";
+        exit($fail ? 1 : 0);
+    }
+    check('unbilled delivery is not a sales voucher',Db::rows('sp_export_tally',[$admin,$orderA,null])===[]);
     check('finished goods stock is 0', stock($fg) === 0.0, 'got ' . stock($fg));
 }
 
@@ -601,9 +672,10 @@ $detail = Db::call('sp_schedule_detail',[$admin,$converted]);
 check('two same-product lines remain distinct',count($detail[1])===2 && $detail[1][0]['id']!==$detail[1][1]['id']);
 $suggest = App\Core\SlotPlanner::suggest($detail[1],[['id'=>$machine,'status'=>'IDLE','stopped'=>0]],
     [['machine_id'=>$machine,'start_day'=>date('Y-m-d'),'end_day'=>date('Y-m-d')]],1000,date('Y-m-d'));
-check('suggestions skip occupied days and other lines',array_column($suggest,'start')===[date('Y-m-d',strtotime('+1 day')),date('Y-m-d',strtotime('+2 days'))]);
-$day = date('Y-m-d',strtotime('+1 day'));
-$nextDay = date('Y-m-d',strtotime('+2 days'));
+$day = App\Core\SlotPlanner::workingDay(date('Y-m-d',strtotime('+1 day')),[]);
+$nextDay = App\Core\SlotPlanner::workingDay($day,[],1);
+check('suggestions skip occupied days and other lines',array_column($suggest,'start')===[$day,$nextDay]);
+check('calendar skips Sunday and configured holidays', App\Core\SlotPlanner::workingDay('2027-01-02',['2027-01-04'=>'Closed'],1)==='2027-01-05');
 $slots = array_map(fn($line)=>['line'=>$line['id'],'machine'=>$machine,'die'=>$die,'start'=>$day,'end'=>$day],$detail[1]);
 $saveSlots = fn($rows,$version=0)=>Db::call('sp_schedule_save',[$admin,$converted,1,$version,'Urgent',json_encode($rows)]);
 refuses('refuse partial plan',fn()=>$saveSlots([$slots[0]]),'one slot');
@@ -700,9 +772,15 @@ step('corrected carton gets new identity',fn()=>$box(2,9,'R-36'));
 step('post balance of line',fn()=>$record($planned-10,10));
 check('exact recipe and lots consumed',abs(stock($rm)-($beforeRun-$target))<0.0001
     && (int)one('SELECT COUNT(*) FROM v_run_lots WHERE job_id=? AND held=0 AND used_qty>0',[$run])===2);
+$unboxed=$planned-9;
+refuses('cannot close with unaccounted metres',fn()=>Db::call('sp_job_card_set_status',[$admin,$run,'COMPLETED']),'unboxed');
+step('store unboxed metres',fn()=>Db::call('sp_run_retain',[$admin,$run,3,'REMNANT',$unboxed,'Shelf B',null]));
+refuses('stored output cannot be boxed twice',fn()=>$box(4,1,'R-38'),'remaining output');
 Db::pdo()->prepare("UPDATE sales_orders SET status='DISPATCH_PREP' WHERE id=?")->execute([$converted]);
 step('complete scheduled run',fn()=>Db::call('sp_job_card_set_status',[$admin,$run,'COMPLETED']));
 Db::pdo()->prepare("UPDATE sales_orders SET status='IN_PRODUCTION' WHERE id=?")->execute([$converted]);
+$heldId=one('SELECT id FROM run_retained WHERE job_id=?',[$run]);
+step('return stored metres for boxing',fn()=>Db::call('sp_run_retain',[$admin,$run,4,null,null,null,$heldId]));
 check('remaining output stays unboxed', (float)one('SELECT boxed FROM v_run_summary WHERE job_card_id=?',[$run])===9.0);
 // Simulate an already running scheduled job whose initial output predates lot tracking.
 $old = one('SELECT job_card_id FROM v_run_summary WHERE sales_order_id=? AND workstation_id=?',[$converted,$otherMachine]);
@@ -732,7 +810,7 @@ refuses('no approval with out-of-range pin',fn()=>$inspect($run,'PASS',['PIN'=>'
 refuses('cannot sample a voided carton',fn()=>$inspect($run,'PASS',$readings,'',$pc),'current carton');
 $firstQC=step('approve sampled carton and batch',fn()=>$inspect($run,'PASS',$readings,'',$currentSerial));
 refuses('duplicate verdict blocked',fn()=>$inspect($run,'PASS',$readings,'',null,null,$oldRevision),'decision changed');
-refuses('approved sample stays on record',fn()=>Db::call('sp_run_carton',[$admin,$run,3,null,null,null,$currentSerial,'Correction']),'QC hold');
+refuses('approved sample stays on record',fn()=>Db::call('sp_run_carton',[$admin,$run,5,null,null,null,$currentSerial,'Correction']),'QC hold');
 $sheet=Db::callOut('sp_qc_sheet_open',[$admin,$run,null,null,null,null,null,null,null,null])[0];
 $addReading=fn($values)=>Db::callOut('sp_qc_sheet_add_row',[$admin,$sheet,null,json_encode(array_map(fn($k,$v)=>['code'=>$k,'value'=>$v],array_keys($values),array_values($values)))])[0];
 $badRow=step('record out of range sheet reading',fn()=>$addReading(['PIN'=>'9.9']));
@@ -763,7 +841,7 @@ $freshRow=step('record fresh readings',fn()=>$dailyReading(36));
 refuses('cannot reuse reading serial',fn()=>$dailyReading(36),'latest serial');
 refuses('cannot reuse linked carton',fn()=>$dailyReading(37),'unlinked carton');
 refuses('sample follows the reading',fn()=>$inspect($run,'PASS',[],'Corrected',null,$freshRow),'carton linked');
-$newReport=step('fresh inspection closes rework',fn()=>$inspect($run,'PASS',[],'Corrected',$currentSerial,$freshRow));
+$newReport=step('fresh inspection closes rework',fn()=>$inspect($run,'PASS',$capa,'Corrected',$currentSerial,$freshRow));
 $detail=Db::call('sp_qc_report',[$admin,$newReport])[0][0];
 check('report has daily serial and supervisor',(int)$detail['serial_no']===36 && $detail['supervisor']==='Shift Lead');
 try {
@@ -788,7 +866,8 @@ try {
 check('linked rework history and QC result',one('SELECT result_id FROM qc_rework WHERE report_id=?',[$rework])===$newReport && $queue()['verdict']==='HOLD');
 $scrapped=step('scrap scheduled batch',fn()=>$inspect($run,'SCRAP',[],'Batch destroyed'));
 Db::pdo()->prepare("INSERT INTO stock_ledger_entries(item_id,warehouse,quantity,movement_type,notes) VALUES(?,'MAIN',1000,'ADJUSTMENT_IN','Replacement test')")->execute([$rm]);
-$replace=fn()=>Db::call('sp_replace_scrap',[$admin,$scrapped,date('Y-m-d',strtotime('+100 days')),date('Y-m-d',strtotime('+101 days'))]);
+$replacementDay=App\Core\SlotPlanner::workingDay(date('Y-m-d',strtotime('+100 days')),[]);
+$replace=fn()=>Db::call('sp_replace_scrap',[$admin,$scrapped,$replacementDay,App\Core\SlotPlanner::workingDay($replacementDay,[],1)]);
 step('owner replaces scrapped batch',$replace);
 refuses('scrap replaced only once',$replace,'unreplaced');
 $replacementJob=one('SELECT j.id FROM replacement_runs r JOIN job_cards j ON j.work_order_id=r.replacement_wo WHERE r.report_id=?',[$scrapped]);

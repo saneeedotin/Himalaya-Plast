@@ -63,6 +63,7 @@ $cats = App\Controllers\ItemController::CATEGORIES; ?>
     <?= App\Core\Csrf::field() ?>
     <div><?= field('lead_time_days', 'Supplier lead time (days)', $item['lead_time_days'] ?? '', ['type' => 'number', 'step' => '1', 'min' => '0', 'max' => '365', 'hint' => 'Empty means 7 days is assumed.']) ?></div>
     <div><?= field('reorder_qty', 'Smallest order', trim_zeros($item['reorder_qty'] ?? ''), ['type' => 'number', 'step' => '0.001', 'min' => '0', 'hint' => 'In ' . $item['uom'] . '. Advice never suggests less.']) ?></div>
+    <div><?= field('pack_size', 'Bag or pack size', trim_zeros($item['pack_size'] ?? ''), ['type'=>'number','step'=>'0.001','min'=>'0.001','hint'=>'In '.$item['uom'].'. Advice rounds up to whole packs.']) ?></div>
     <div><?= select_field('preferred_supplier_id', 'Usual supplier', $item['preferred_supplier_id'] ?? '', $suppliers, ['blank' => 'None chosen']) ?></div>
     <button class="btn btn-primary" type="submit">Save</button>
   </form>
@@ -78,6 +79,18 @@ $cats = App\Controllers\ItemController::CATEGORIES; ?>
 
 <?php if ($item['category']==='FINISHED_GOODS'): ?>
 <section class="card" id="packaging">
+  <h2>Carton standard</h2>
+  <?php if (can('Items','update')): ?>
+    <form method="post" class="inline-form" action="<?= e(url('/items/'.$item['id'].'/carton-standard')) ?>">
+      <?= App\Core\Csrf::field() ?>
+      <div><?= field('max_m','Full carton (m)',trim_zeros($standard['max_m'] ?? 900),['type'=>'number','min'=>'0.001','max'=>900,'step'=>'0.001','required'=>true]) ?></div>
+      <div><?= field('standard_kg','Expected weight (kg)',trim_zeros($standard['standard_kg'] ?? ''),['type'=>'number','min'=>'0.001','step'=>'0.001','required'=>true]) ?></div>
+      <button class="btn">Save standard</button>
+    </form>
+    <p class="hint">Applies to production and dispatch. Short cartons need their actual weight.</p>
+  <?php elseif ($standard): ?>
+    <p><?= e(trim_zeros($standard['max_m']).' m · '.trim_zeros($standard['standard_kg']).' kg') ?></p>
+  <?php else: ?><p>Maximum 900 m. No default weight set.</p><?php endif; ?>
   <h2>Packaging per carton</h2>
   <p>Recording a production carton deducts these quantities from stores. Voiding it returns the original quantities.</p>
   <?php if (!$materials): ?><p>No packaging configured. Cartons will use no additional stock.</p><?php endif; ?>
@@ -91,7 +104,7 @@ $cats = App\Controllers\ItemController::CATEGORIES; ?>
         <option value="">Choose a material</option>
         <?php foreach ($packaging as $m): ?><option value="<?= e($m['id']) ?>"><?= e($m['code'].' · '.$m['name'].' ('.$m['uom'].')') ?></option><?php endforeach; ?>
       </select></label>
-      <div><?= field('per_carton','Quantity per carton','',['type'=>'number','min'=>0,'step'=>'0.001','required'=>true,'hint'=>'Enter zero to remove a material.']) ?></div>
+      <div><?= field('per_carton','Quantity per carton','1',['type'=>'number','min'=>0,'step'=>'0.001','required'=>true,'hint'=>'Enter zero to remove a material.']) ?></div>
       <button class="btn btn-primary">Save packaging</button>
     </form>
   <?php elseif (can('Items','update')): ?><a href="<?= e(url('/items/new?category=PACKAGING')) ?>">Create a packaging item</a><?php endif; ?>

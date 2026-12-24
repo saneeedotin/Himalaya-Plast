@@ -81,6 +81,11 @@ final class QualityController extends Controller
             'reworks'=>$sets[6] ?? [], 'post'=>$post];
     }
 
+    private function capa(): array
+    {
+        return ['corrective'=>$this->str('corrective'), 'preventive'=>$this->str('preventive')];
+    }
+
     public function decide(): void
     {
         $sets = Db::call('sp_qc_batch', [$this->uid(), $this->str('batch_number')]);
@@ -100,6 +105,7 @@ final class QualityController extends Controller
                 if (!is_scalar($v)) throw new AppError('Check each reading.');
                 $readings[$f['code']] = trim((string)$v);
             }
+            $readings['_capa'] = $this->capa();
             $report = Db::callOut('sp_qc_decide', [$this->uid(),$d['batch']['batch_id'],$this->str('revision'),
                 $this->str('job'),$this->nul('serial'),$this->nul('row_id'),(int)$this->str('sample_size'),
                 json_encode((object)$readings,JSON_THROW_ON_ERROR),$result,$this->nul('notes')])[0];
@@ -117,7 +123,7 @@ final class QualityController extends Controller
     {
         $row = [
             'batch_number' => $this->str('batch_number'), 'status' => $this->str('status'), 'sample_size' => $this->str('sample_size'),
-            'rework_notes' => $this->str('rework_notes'),
+            'rework_notes' => $this->str('rework_notes'), 'capa' => $this->capa(),
         ];
         $names = (array) ($_POST['param'] ?? []);
         $values = (array) ($_POST['value'] ?? []);
@@ -148,6 +154,7 @@ final class QualityController extends Controller
             if (in_array($row['status'], ['REWORK', 'REJECT'], true) && $row['rework_notes'] === '') {
                 throw new AppError('Say what is wrong in the notes when the result is rework or reject.');
             }
+            $data['_capa'] = $this->capa();
             Db::callOut('sp_qc_submit', [$this->uid(), $row['batch_number'], $row['status'], (int) $row['sample_size'], json_encode((object) $data), $row['rework_notes'] ?: null, null]);
             Flash::success($row['status'] === 'SCRAP' ? 'Inspection saved. The whole batch was written off.' : 'Inspection saved.');
             redirect('/quality');

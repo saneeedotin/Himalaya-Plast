@@ -17,7 +17,10 @@ CREATE PROCEDURE sp_dashboard(IN p_actor CHAR(36))
 BEGIN
   CALL sp_require_permission(p_actor, 'Dashboard', 'read');
   -- the unread count is this person's own (read status is per person), so it replaces the view's global one
-  SELECT k.open_orders, k.orders_in_production, k.overdue_orders, b.sales_month AS sales_this_month, k.low_stock_items,
+  SELECT (SELECT COUNT(*) FROM sales_orders WHERE DATE(transaction_date)=CURDATE() AND NOT EXISTS(SELECT 1 FROM training_orders WHERE order_id=sales_orders.id) AND status NOT IN ('DRAFT','CANCELLED','PROFORMA_SENT')) AS booked_count,
+         (SELECT COALESCE(SUM(total_amount),0) FROM sales_orders WHERE DATE(transaction_date)=CURDATE() AND NOT EXISTS(SELECT 1 FROM training_orders WHERE order_id=sales_orders.id) AND status NOT IN ('DRAFT','CANCELLED','PROFORMA_SENT')) AS booked_today,
+         NOT EXISTS(SELECT 1 FROM system_settings WHERE setting_key='company_gstin' AND setting_value<>'') AS gst_missing,
+         k.open_orders, k.orders_in_production, k.overdue_orders, b.sales_month AS sales_this_month, k.low_stock_items,
          k.machines_running, k.machines_down, k.meters_today, k.qc_pending, b.receivables, b.payables,
          (SELECT COUNT(*) FROM notifications n
             LEFT JOIN notification_reads r ON r.notification_id = n.id AND r.user_id = p_actor
@@ -67,7 +70,8 @@ DROP PROCEDURE IF EXISTS sp_customer_get $$
 CREATE PROCEDURE sp_customer_get(IN p_actor CHAR(36), IN p_id CHAR(36))
 BEGIN
   CALL sp_require_permission(p_actor, 'Customers', 'read');
-  SELECT * FROM customers WHERE id = p_id;
+  SELECT c.*,t.credit_days,t.credit_limit,t.billing_address,t.place_state
+  FROM customers c LEFT JOIN customer_terms t ON t.customer_id=c.id WHERE c.id=p_id;
   SELECT * FROM customer_follow_ups WHERE customer_id = p_id ORDER BY created_at DESC;
   SELECT id, order_number, status, total_amount, transaction_date FROM sales_orders
    WHERE customer_id = p_id ORDER BY transaction_date DESC LIMIT 5;
@@ -112,7 +116,8 @@ DROP PROCEDURE IF EXISTS sp_item_get $$
 CREATE PROCEDURE sp_item_get(IN p_actor CHAR(36), IN p_id CHAR(36))
 BEGIN
   CALL sp_require_permission(p_actor, 'Items', 'read');
-  SELECT i.*, v.physical_stock, v.reserved_stock, v.po_demand, v.available_stock, v.reorder_alert
+  SELECT i.*, v.physical_stock, v.reserved_stock, v.po_demand, v.available_stock, v.reorder_alert,
+         (SELECT pack_size FROM supplier_packs WHERE item_id=i.id) AS pack_size
     FROM items i JOIN v_order_inventory v ON v.item_id = i.id WHERE i.id = p_id;
   SELECT b.*, bi.rm_item_id, r.code AS rm_code, r.name AS rm_name, bi.qty_per_unit
     FROM boms b LEFT JOIN bom_items bi ON bi.bom_id = b.id LEFT JOIN items r ON r.id = bi.rm_item_id
@@ -120,6 +125,7 @@ BEGIN
   SELECT * FROM v_stock_ledger_recent WHERE item_id = p_id ORDER BY created_at DESC LIMIT 50;
   SELECT m.item_id,m.per_carton,i.code,i.name,i.uom FROM carton_materials m
     JOIN items i ON i.id=m.item_id WHERE m.product_id=p_id ORDER BY i.code;
+  SELECT max_m,standard_kg FROM carton_standards WHERE product_id=p_id;
 END $$
 
 DROP PROCEDURE IF EXISTS sp_bom_list $$
@@ -152,7 +158,8 @@ DROP PROCEDURE IF EXISTS sp_workstation_get $$
 CREATE PROCEDURE sp_workstation_get(IN p_actor CHAR(36), IN p_id CHAR(36))
 BEGIN
   CALL sp_require_permission(p_actor, 'Workstations', 'read');
-  SELECT * FROM workstations WHERE id = p_id;
+  SELECT w.*,EXISTS(SELECT 1 FROM downtime_logs d WHERE d.workstation_id=w.id AND d.end_time IS NULL) AS stopped
+    FROM workstations w WHERE w.id = p_id;
   SELECT * FROM v_job_card_live WHERE workstation_id = p_id ORDER BY started_at DESC LIMIT 20;
   SELECT dl.*, u.name AS logged_by FROM downtime_logs dl JOIN users u ON u.id = dl.logged_by_id
    WHERE dl.workstation_id = p_id ORDER BY dl.start_time DESC LIMIT 20;
@@ -170,9 +177,15 @@ DROP PROCEDURE IF EXISTS sp_order_list $$
 CREATE PROCEDURE sp_order_list(IN p_actor CHAR(36), IN p_status VARCHAR(30))
 BEGIN
   CALL sp_require_permission(p_actor, 'SalesOrders', 'read');
-  SELECT s.*,p.po_number,p.revision,EXISTS(SELECT 1 FROM workflow_owner WHERE user_id=p_actor) AS is_owner
+  SELECT s.*,EXISTS(SELECT 1 FROM training_orders WHERE order_id=s.id) AS archived,NOT EXISTS(SELECT 1 FROM work_orders wo LEFT JOIN v_dispatch_batch_balance b ON b.batch_number=wo.fg_batch_number
+      WHERE wo.sales_order_id=s.id AND wo.status<>'CANCELLED' AND NOT (b.qc_status <=> 'PASS')) AS batches_released,
+      p.po_number,p.revision,EXISTS(SELECT 1 FROM workflow_owner WHERE user_id=p_actor) AS is_owner
     FROM v_order_summary s LEFT JOIN customer_pos p ON p.order_id=s.id
-    WHERE p_status IS NULL OR s.status = p_status ORDER BY s.transaction_date DESC;
+    WHERE (p_status IS NULL OR p_status<>'IN_PRODUCTION' OR s.planned_qty=0 OR s.produced_qty<s.planned_qty)
+      AND IF(p_status='ARCHIVE', EXISTS(SELECT 1 FROM training_orders WHERE order_id=s.id)
+             AND EXISTS(SELECT 1 FROM workflow_owner WHERE user_id=p_actor),
+          (p_status IS NULL OR s.status=p_status) AND NOT EXISTS(SELECT 1 FROM training_orders WHERE order_id=s.id))
+    ORDER BY s.transaction_date DESC;
 END $$
 
 -- Result sets, in order:
@@ -191,7 +204,9 @@ BEGIN
   SET p_offset=GREATEST(0,COALESCE(p_offset,0));
   CALL sp_require_permission(p_actor, 'SalesOrders', 'read');
 
-  SELECT s.*, so.notes, so.proforma_ref, so.proforma_sent_at,
+  SELECT s.*, EXISTS(SELECT 1 FROM workflow_owner WHERE user_id=p_actor) AS archive_owner,
+         (SELECT reason FROM training_orders WHERE order_id=s.id) AS archive_reason,
+         (SELECT credit_days FROM order_terms WHERE order_id=s.id) AS agreed_days, so.notes, so.proforma_ref, so.proforma_sent_at,
          c.email AS customer_email, c.phone AS customer_phone, u.name AS confirmed_by_name
     FROM v_order_summary s
     JOIN sales_orders so ON so.id = s.id
@@ -385,10 +400,17 @@ BEGIN
   DECLARE v_limit BIGINT DEFAULT IF(p_offset IS NULL,4294967295,101);
   SET p_offset=GREATEST(0,COALESCE(p_offset,0));
   CALL sp_require_permission(p_actor, 'Dispatch', 'read');
-  SELECT dn.*, so.order_number,t.total_cartons,t.scanned_cartons,t.total_qty,p.weight_kg,p.storage_note,p.leftover_m,p.split_reason,
+  SELECT dn.*, so.order_number,IF(snap.invoice_id IS NULL,COALESCE(NULLIF(so.customer_gstin,''),cu.gstin),snap.buyer_gstin) AS customer_gstin,
+    extra.freight,extra.pod, bill.id AS invoice_id,bill.invoice_number,bill.eway_bill_number,
+    NOT EXISTS(SELECT 1 FROM system_settings WHERE setting_key='company_gstin' AND setting_value<>'') AS gst_missing,
+    t.total_cartons,t.scanned_cartons,t.total_qty,p.weight_kg,p.storage_note,p.leftover_m,p.split_reason,
     EXISTS(SELECT 1 FROM work_orders w WHERE w.sales_order_id=so.id) AS manufactured
     FROM delivery_notes dn JOIN sales_orders so ON so.id=dn.sales_order_id
     JOIN v_carton_scan_progress t ON t.delivery_note_id=dn.id
+    LEFT JOIN customers cu ON cu.id=so.customer_id
+    LEFT JOIN shipment_details extra ON extra.note_id=dn.id
+    LEFT JOIN sales_invoices bill ON bill.delivery_note_id=dn.id AND bill.status NOT IN ('DRAFT','CANCELLED')
+    LEFT JOIN shipment_invoices snap ON snap.invoice_id=bill.id
     LEFT JOIN packing_slips p ON p.note_id=dn.id WHERE dn.id=p_id;
   SELECT cl.*, bt.batch_number, it.name AS item_name, it.uom,x.serial,x.checked_kg,pc.printed_ref
     FROM carton_labels cl JOIN batches bt ON bt.id = cl.batch_id JOIN items it ON it.id = bt.item_id
@@ -412,13 +434,20 @@ DROP PROCEDURE IF EXISTS sp_sales_invoice_get $$
 CREATE PROCEDURE sp_sales_invoice_get(IN p_actor CHAR(36), IN p_id CHAR(36))
 BEGIN
   CALL sp_require_permission(p_actor, 'Accounts', 'read');
-  SELECT si.*, c.name AS customer_name, c.gstin AS customer_gstin, so.order_number, dn.dn_number
+  SELECT si.*, COALESCE(snap.buyer,c.name) AS customer_name, IF(snap.invoice_id IS NULL,c.gstin,snap.buyer_gstin) AS customer_gstin,
+         snap.seller,snap.seller_gstin,snap.seller_address,snap.buyer_address,snap.place_state,so.order_number, dn.dn_number
     FROM sales_invoices si JOIN customers c ON c.id = si.customer_id
     LEFT JOIN sales_orders so ON so.id = si.sales_order_id
+    LEFT JOIN shipment_invoices snap ON snap.invoice_id=si.id
     LEFT JOIN delivery_notes dn ON dn.id = si.delivery_note_id WHERE si.id = p_id;
   SELECT sii.*, i.code, i.name, i.hsn_code, i.uom FROM sales_invoice_items sii JOIN items i ON i.id = sii.item_id
    WHERE sii.sales_invoice_id = p_id;
-  SELECT * FROM payment_entries WHERE sales_invoice_id = p_id ORDER BY payment_date;
+  SELECT p.id,p.payment_number,p.payment_date,p.mode_of_payment,p.reference_number,p.status,p.amount
+    FROM payment_entries p WHERE p.sales_invoice_id=p_id
+  UNION ALL
+  SELECT p.id,CONCAT(p.payment_number,' (advance)'),p.payment_date,p.mode_of_payment,p.reference_number,p.status,x.amount
+    FROM payment_entries p JOIN advance_allocations x ON x.payment_id=p.id
+    WHERE x.sales_invoice_id=p_id AND x.reversed_at IS NULL ORDER BY payment_date;
 END $$
 
 DROP PROCEDURE IF EXISTS sp_purchase_invoice_list $$
@@ -433,10 +462,19 @@ DROP PROCEDURE IF EXISTS sp_purchase_invoice_get $$
 CREATE PROCEDURE sp_purchase_invoice_get(IN p_actor CHAR(36), IN p_id CHAR(36))
 BEGIN
   CALL sp_require_permission(p_actor, 'Accounts', 'read');
-  SELECT pi.*, s.name AS supplier_name FROM purchase_invoices pi JOIN suppliers s ON s.id = pi.supplier_id WHERE pi.id = p_id;
+  SELECT pi.*, s.name AS supplier_name, r.id AS receipt_id, r.receipt_number, po.id AS po_id, po.po_number
+    FROM purchase_invoices pi JOIN suppliers s ON s.id=pi.supplier_id
+    LEFT JOIN bill_sources b ON b.bill_id=pi.id
+    LEFT JOIN purchase_receipts r ON r.id=b.receipt_id
+    LEFT JOIN purchase_orders po ON po.id=r.purchase_order_id WHERE pi.id=p_id;
   SELECT pii.*, i.code, i.name, i.hsn_code, i.uom FROM purchase_invoice_items pii JOIN items i ON i.id = pii.item_id
    WHERE pii.purchase_invoice_id = p_id;
-  SELECT * FROM payment_entries WHERE purchase_invoice_id = p_id ORDER BY payment_date;
+  SELECT p.id,p.payment_number,p.payment_date,p.mode_of_payment,p.reference_number,p.status,p.amount
+    FROM payment_entries p WHERE p.purchase_invoice_id=p_id
+  UNION ALL
+  SELECT p.id,CONCAT(p.payment_number,' (advance)'),p.payment_date,p.mode_of_payment,p.reference_number,p.status,x.amount
+    FROM payment_entries p JOIN advance_allocations x ON x.payment_id=p.id
+    WHERE x.purchase_invoice_id=p_id AND x.reversed_at IS NULL ORDER BY payment_date;
 END $$
 
 DROP PROCEDURE IF EXISTS sp_payment_list $$
@@ -444,13 +482,22 @@ CREATE PROCEDURE sp_payment_list(IN p_actor CHAR(36))
 BEGIN
   CALL sp_require_permission(p_actor, 'Accounts', 'read');
   SELECT pe.*, COALESCE(c.name, s.name) AS party_name, si.invoice_number AS sales_invoice_number,
-         pi.invoice_number AS purchase_invoice_number
+         pi.invoice_number AS purchase_invoice_number,adv.remaining,
+         (SELECT GROUP_CONCAT(COALESCE(sale.invoice_number,bill.invoice_number) ORDER BY x.created_at SEPARATOR ', ')
+            FROM advance_allocations x LEFT JOIN sales_invoices sale ON sale.id=x.sales_invoice_id
+            LEFT JOIN purchase_invoices bill ON bill.id=x.purchase_invoice_id
+            WHERE x.payment_id=pe.id AND x.reversed_at IS NULL) AS allocations
     FROM payment_entries pe
+    LEFT JOIN payment_advances adv ON adv.payment_id=pe.id AND pe.status='SUBMITTED'
     LEFT JOIN customers c ON c.id = pe.customer_id
     LEFT JOIN suppliers s ON s.id = pe.supplier_id
     LEFT JOIN sales_invoices si ON si.id = pe.sales_invoice_id
     LEFT JOIN purchase_invoices pi ON pi.id = pe.purchase_invoice_id
    ORDER BY pe.created_at DESC;
+  SELECT id,customer_id AS party_id,invoice_number,outstanding FROM sales_invoices WHERE status IN ('UNPAID','PARTIAL')
+  UNION ALL
+  SELECT id,supplier_id,invoice_number,outstanding FROM purchase_invoices WHERE status IN ('UNPAID','PARTIAL')
+  ORDER BY invoice_number;
 END $$
 
 DROP PROCEDURE IF EXISTS sp_receivables $$
@@ -489,12 +536,10 @@ DROP PROCEDURE IF EXISTS sp_export_tally $$
 CREATE PROCEDURE sp_export_tally(IN p_actor CHAR(36), IN p_order_id CHAR(36), IN p_delivery_note_id CHAR(36))
 BEGIN
   CALL sp_require_permission(p_actor, 'Accounts', 'read');
-  -- A voucher represents a whole order. Choose one copy of the lines after a split delivery.
-  SELECT v.* FROM v_export_tally_sales v JOIN sales_orders so ON so.id = v.sales_order_id
-   WHERE so.status IN ('CONFIRMED','APPROVED','IN_PRODUCTION','READY_TO_DISPATCH','DISPATCH_PREP','DISPATCHED','COMPLETED')
-     AND ((p_order_id IS NOT NULL AND v.sales_order_id = p_order_id AND
-           v.delivery_note_id <=> (SELECT MIN(id) FROM delivery_notes WHERE sales_order_id = p_order_id))
-       OR (p_order_id IS NULL AND v.delivery_note_id = p_delivery_note_id));
+  SELECT * FROM v_export_tally_sales
+   WHERE (p_order_id IS NOT NULL AND sales_order_id=p_order_id)
+      OR (p_order_id IS NULL AND delivery_note_id=p_delivery_note_id)
+   ORDER BY voucher_no,stock_item_name;
 END $$
 
 -- Global search box: customers, orders, items, suppliers, POs, batches

@@ -14,8 +14,12 @@ $open = in_array($inv['status'], ['UNPAID', 'PARTIAL'], true); ?>
 <section class="card">
   <dl class="facts">
     <div><dt>Supplier</dt><dd><a href="<?= e(url('/suppliers/' . $inv['supplier_id'])) ?>"><?= e($inv['supplier_name']) ?></a></dd></div>
-    <div><dt>Bill date</dt><dd><?= e(substr((string) $inv['invoice_date'], 0, 10)) ?></dd></div>
-    <div><dt>Due</dt><dd><?= e(substr((string) $inv['due_date'], 0, 10)) ?></dd></div>
+    <?php if ($inv['receipt_id']): ?>
+    <div><dt>Purchase order</dt><dd><a href="<?= e(url('/purchase-orders/'.$inv['po_id'])) ?>"><?= e($inv['po_number']) ?></a></dd></div>
+    <div><dt>Goods receipt</dt><dd><a href="<?= e(url('/receipts/'.$inv['receipt_id'])) ?>"><?= e($inv['receipt_number']) ?></a></dd></div>
+    <?php endif; ?>
+    <div><dt>Bill date</dt><dd><?= e(fmt_date($inv['invoice_date'])) ?></dd></div>
+    <div><dt>Due</dt><dd><?= e(fmt_date($inv['due_date'])) ?></dd></div>
     <div><dt>Subtotal</dt><dd><?= e(fmt_num($inv['subtotal_amount'])) ?></dd></div>
     <div><dt>GST</dt><dd><?= e(fmt_num($inv['tax_amount'])) ?></dd></div>
     <div><dt>Total</dt><dd><strong><?= e(fmt_num($inv['total_amount'])) ?></strong></dd></div>
@@ -41,7 +45,7 @@ $open = in_array($inv['status'], ['UNPAID', 'PARTIAL'], true); ?>
   <thead><tr><th>Payment</th><th>Date</th><th>Mode</th><th>Reference</th><th>Status</th><th class="num">Amount</th></tr></thead>
   <tbody>
   <?php foreach ($payments as $p): ?>
-    <tr><td><?= e($p['payment_number']) ?></td><td><?= e(substr((string) $p['payment_date'], 0, 10)) ?></td><td><?= e(App\Controllers\PaymentController::MODES[$p['mode_of_payment']] ?? $p['mode_of_payment']) ?></td><td><?= e($p['reference_number']) ?></td><td><?= status_pill($p['status']) ?></td><td class="num"><?= e(fmt_num($p['amount'])) ?></td></tr>
+    <tr><td><?= e($p['payment_number']) ?></td><td><?= e(fmt_date($p['payment_date'])) ?></td><td><?= e(App\Controllers\PaymentController::MODES[$p['mode_of_payment']] ?? $p['mode_of_payment']) ?></td><td><?= e($p['reference_number']) ?></td><td><?= status_pill($p['status']) ?></td><td class="num"><?= e(fmt_num($p['amount'])) ?></td></tr>
   <?php endforeach; ?>
   </tbody>
 </table>

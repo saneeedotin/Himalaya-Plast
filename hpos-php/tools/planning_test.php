@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 /**
- * The planning board against the stored procedures: planned dates on a job card, overlaps reported (never refused),
+ * The planning board against the stored procedures: planned dates on a job card, conflicting bookings refused,
  * a queued job can change machine and a running one cannot, completed jobs are final, and who may plan.
  *
  *   php tools/planning_test.php
@@ -63,7 +63,8 @@ function one(string $sql, array $args = []): mixed
 }
 function day(int $offset): string
 {
-    return date('Y-m-d', strtotime(($offset >= 0 ? '+' : '') . $offset . ' day'));
+    // Align day 1 with the next Monday, independent of the CI runner's weekday.
+    return date('Y-m-d', strtotime(($offset - 1) . ' day', strtotime('next Monday')));
 }
 
 $devAdmin = is_file(__DIR__ . '/../config/dev-admin.txt') ? trim((string) (file(__DIR__ . '/../config/dev-admin.txt')[0] ?? '')) : '';
@@ -100,12 +101,15 @@ $sets = Db::call('sp_plan_board', [$admin, day(0), 14]);
 $onBoard = array_values(array_filter($sets[1], static fn (array $j): bool => $j['job_card_id'] === $jc[1]));
 check('it is on the board with its dates and work order', count($onBoard) === 1 && substr((string) $onBoard[0]['planned_start'], 0, 10) === day(1) && $onBoard[0]['work_order_number'] === $no(1));
 check('and no longer in the "not planned" list', count(array_filter($sets[2], static fn (array $u): bool => $u['job_card_id'] === $jc[1])) === 0);
-$r = step('a second job overlapping it on the same machine is saved', fn () => $plan(2, null, 3, 5));
-check('and the overlap is reported with the other work order', (int) ($r['clashes'] ?? 0) === 1 && str_contains((string) ($r['clash_list'] ?? ''), $no(1)), json_encode($r));
-check('the overlapping plan was saved anyway', substr((string) one('SELECT planned_start FROM job_cards WHERE id = ?', [$jc[2]]), 0, 10) === day(3));
-$r = step('a job right after (day 4) does not count as an overlap', fn () => $plan(3, $ws1, 4, 6));
-check('moving job 3 onto machine 1 for days 4 to 6 overlaps job 2 only', (int) ($r['clashes'] ?? 0) === 1 && str_contains((string) $r['clash_list'], $no(2)) && !str_contains((string) $r['clash_list'], $no(1)));
+refuses('overlap identifies the existing work order', fn () => $plan(2, null, 3, 5), $no(1));
+check('conflicting plan not saved', one('SELECT planned_start FROM job_cards WHERE id = ?', [$jc[2]]) === null);
+refuses('Sundays are closed',fn()=>$plan(2,null,7,7),'Sundays');
+step('record factory holiday',fn()=>Db::call('sp_calendar_save',[$admin,day(6),'Annual closure']));
+refuses('factory holiday refused',fn()=>$plan(2,null,6,6),'holidays');
+step('remove factory holiday',fn()=>Db::call('sp_calendar_save',[$admin,day(6),null]));
+step('day after a booking is free',fn()=>$plan(3,$ws1,4,6));
 step('a queued job can change machine', fn () => $plan(3, $ws2, 4, 6));
+step('released dates can be used on the original machine',fn()=>$plan(2,$ws1,5,6));
 check('job 3 is on machine 2 now', one('SELECT workstation_id FROM job_cards WHERE id = ?', [$jc[3]]) === $ws2);
 refuses('an end date before the start is refused', fn () => Db::row('sp_job_card_plan', [$admin, $jc[1], null, day(5), day(2)]), 'before the start');
 refuses('a missing date is refused', fn () => Db::row('sp_job_card_plan', [$admin, $jc[1], null, day(5), null]), 'both');

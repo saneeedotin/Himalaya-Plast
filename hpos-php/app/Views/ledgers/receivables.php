@@ -3,6 +3,7 @@ $labels = App\Controllers\LedgerController::BUCKETS;
 $total = array_sum(array_map(static fn (array $r): float => (float) $r['outstanding'], $rows)); ?>
 <div class="page-head">
   <h1>Receivables</h1>
+  <?php if ($rows): ?><a class="btn" href="?format=csv">Download CSV</a><?php endif; ?>
   <a class="btn" href="<?= e(url('/invoices')) ?>">Invoice history</a>
 </div>
 <section class="card">
@@ -21,7 +22,7 @@ $total = array_sum(array_map(static fn (array $r): float => (float) $r['outstand
     <tr>
       <td><a href="<?= e(url('/invoices/' . $r['id'])) ?>"><?= e($r['invoice_number']) ?></a></td>
       <td><?= e($r['customer_name']) ?></td>
-      <td><?= e(substr((string) $r['due_date'], 0, 10)) ?></td>
+      <td><?= e(fmt_date($r['due_date'])) ?></td>
       <td><?= pill($labels[$r['aging_bucket']] ?? $r['aging_bucket'], $r['aging_bucket'] === 'NOT_DUE' ? 'neutral' : ($r['aging_bucket'] === '1-30' ? 'warn' : 'fail')) ?></td>
       <td class="num"><?= (int) $r['days_overdue'] ?></td>
       <td class="num"><?= e(fmt_num($r['total_amount'])) ?></td>

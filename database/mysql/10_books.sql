@@ -398,8 +398,10 @@ BEGIN
   DECLARE v_no VARCHAR(60); DECLARE v_type VARCHAR(10); DECLARE v_party CHAR(36); DECLARE v_date DATE; DECLARE v_amt DECIMAL(16,2);
   DECLARE v_mode VARCHAR(20); DECLARE v_acct CHAR(36); DECLARE v_vid CHAR(36); DECLARE v_name VARCHAR(190); DECLARE v_ref VARCHAR(80);
 
-  SELECT payment_number, party_type, IF(party_type = 'CUSTOMER', customer_id, supplier_id), DATE(payment_date), amount, mode_of_payment, account_id, reference_number
-    INTO v_no, v_type, v_party, v_date, v_amt, v_mode, v_acct, v_ref
+  DECLARE unlinked BOOLEAN;
+  SELECT payment_number, party_type, IF(party_type = 'CUSTOMER', customer_id, supplier_id), DATE(payment_date), amount, mode_of_payment, account_id, reference_number,
+         sales_invoice_id IS NULL AND purchase_invoice_id IS NULL
+    INTO v_no, v_type, v_party, v_date, v_amt, v_mode, v_acct, v_ref, unlinked
     FROM payment_entries WHERE id = p_id;
   IF v_no IS NULL OR EXISTS (SELECT 1 FROM gl_vouchers WHERE source_type = 'PAYMENT' AND source_id = p_id AND reverses_id IS NULL) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'This payment is already in the books';
@@ -409,11 +411,11 @@ BEGIN
     SELECT name INTO v_name FROM customers WHERE id = v_party;
     CALL sp_gl_begin('RECEIPT', v_date, CONCAT('Received from ', IFNULL(v_name, 'customer'), ' (', v_no, ')'), IFNULL(v_ref, v_no), 'PAYMENT', p_id, NULL, v_vid);
     CALL sp_gl_line(v_vid, v_acct, v_amt, 0, NULL, NULL, v_no);
-    CALL sp_gl_line(v_vid, fn_gl_id('1200'), 0, v_amt, 'CUSTOMER', v_party, v_no);
+    CALL sp_gl_line(v_vid, fn_gl_id(IF(unlinked,'HP-CADV','1200')), 0, v_amt, 'CUSTOMER', v_party, v_no);
   ELSE
     SELECT name INTO v_name FROM suppliers WHERE id = v_party;
     CALL sp_gl_begin('PAYMENT', v_date, CONCAT('Paid to ', IFNULL(v_name, 'supplier'), ' (', v_no, ')'), IFNULL(v_ref, v_no), 'PAYMENT', p_id, NULL, v_vid);
-    CALL sp_gl_line(v_vid, fn_gl_id('2000'), v_amt, 0, 'SUPPLIER', v_party, v_no);
+    CALL sp_gl_line(v_vid, fn_gl_id(IF(unlinked,'HP-SADV','2000')), v_amt, 0, 'SUPPLIER', v_party, v_no);
     CALL sp_gl_line(v_vid, v_acct, 0, v_amt, NULL, NULL, v_no);
   END IF;
   CALL sp_gl_end(v_vid);

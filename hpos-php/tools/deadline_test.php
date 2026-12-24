@@ -132,12 +132,14 @@ echo "\n== Planned on the board\n";
 $planned = order(50000, 2, 'CONFIRMED');
 $wo2 = Db::callOut('sp_work_order_create', [$admin, $planned, $fg, 50000, null])[0];
 $jc = Db::callOut('sp_job_card_create', [$admin, $wo2, $ws, null, null])[0];
-Db::row('sp_job_card_plan', [$admin, $jc, null, day(1), day(4)]);
+$first = date('w',strtotime(day(1))) === '0' ? 2 : 1;
+$finish = date('w',strtotime(day(4))) === '0' ? 5 : 4;
+Db::row('sp_job_card_plan', [$admin, $jc, null, day($first), day($finish)]);
 $p = proj($planned);
-check('the planning board decides: finishes on the last planned day', $p['basis'] === 'PLANNED' && substr((string) $p['projected_finish'], 0, 10) === day(4), json_encode($p));
-check('due in 2 days against a plan ending in 4 is LATE', $p['health'] === 'LATE' && (int) $p['slack_days'] === -2);
+check('the planning board decides: finishes on the last planned day', $p['basis'] === 'PLANNED' && substr((string) $p['projected_finish'], 0, 10) === day($finish), json_encode($p));
+check('a finish beyond the due date is LATE', $p['health'] === 'LATE' && (int) $p['slack_days'] === 2-$finish);
 Db::pdo()->prepare('UPDATE sales_orders SET delivery_date = ? WHERE id = ?')->execute([day(8) . ' 00:00:00', $planned]);
-check('moving the date to 8 days makes it ON_TRACK with 4 spare', proj($planned)['health'] === 'ON_TRACK' && (int) proj($planned)['slack_days'] === 4);
+check('moving the date to 8 days makes it ON_TRACK', proj($planned)['health'] === 'ON_TRACK' && (int) proj($planned)['slack_days'] === 8-$finish);
 check('the reason sentence mentions the planning board', str_contains(projection_text($p), 'planning board'));
 
 function projection_text(array $p): string

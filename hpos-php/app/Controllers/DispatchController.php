@@ -98,6 +98,24 @@ final class DispatchController extends Controller
         redirect('/dispatch/' . $p['id']);
     }
 
+    public function details(array $p): void
+    {
+        $freight = $this->nul('freight');
+        if ($freight !== null && !preg_match('/^\d{1,14}(?:\.\d{1,2})?$/D', $freight)) {
+            throw new AppError('Enter a non-negative freight amount with up to two decimals.');
+        }
+        Db::call('sp_shipment_details', [$this->uid(), $p['id'], $freight, $this->nul('pod')]);
+        Flash::success('Shipment details saved.');
+        redirect('/dispatch/' . $p['id']);
+    }
+
+    public function bill(array $p): void
+    {
+        Db::call('sp_bill_missing_note', [$this->uid(), $p['id']]);
+        Flash::success('Shipment invoice is ready.');
+        redirect(can('Dispatch') ? '/dispatch/' . $p['id'] : '/collections');
+    }
+
     public function transport(array $p): void
     {
         [$dn] = $this->load($p['id']);

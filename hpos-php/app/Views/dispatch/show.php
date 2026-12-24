@@ -12,8 +12,21 @@ $draft = $dn['status'] === 'DRAFT'; ?>
     <a class="btn" href="<?= e(url('/dispatch')) ?>">All delivery notes</a>
   </div>
 </div>
+<?php if ($dn['gst_missing'] && !$dn['invoice_id']): ?>
+<p class="alert alert-error" role="alert">Company GSTIN missing. Automatic billing is paused. Ask an administrator to update Settings before dispatch.</p>
+<?php endif; ?>
+<?php if (!$draft && !$dn['invoice_id'] && can('Accounts','update')): ?>
+<form method="post" action="<?= e(url("/dispatch/$id/bill")) ?>"><?= App\Core\Csrf::field() ?>
+  <button class="btn btn-primary">Issue missing GST invoice</button>
+</form>
+<?php endif; ?>
 <section class="card">
   <dl class="facts">
+    <div><dt>Customer GSTIN</dt><dd><?= e($dn['customer_gstin'] ?: 'Unregistered') ?></dd></div>
+    <div><dt>Invoice</dt><dd><?php if ($dn['invoice_id'] && can('Accounts')): ?><a href="<?= e(url('/invoices/'.$dn['invoice_id'])) ?>"><?= e($dn['invoice_number']) ?></a><?php else: ?><?= e($dn['invoice_number'] ?: 'Pending') ?><?php endif; ?></dd></div>
+    <div><dt>E-way bill</dt><dd><?= e($dn['eway_bill_number'] ?: '—') ?></dd></div>
+    <div><dt>Freight</dt><dd><?= $dn['freight']===null ? '—' : '₹'.fmt_num($dn['freight']) ?></dd></div>
+    <div><dt>Proof of delivery (POD)</dt><dd><?= e($dn['pod'] ?: 'Pending') ?></dd></div>
     <div><dt>Order</dt><dd><a href="<?= e(url('/orders/' . $dn['sales_order_id'])) ?>"><?= e($dn['order_number']) ?></a></dd></div>
     <div><dt>Customer</dt><dd><?= e($dn['customer_name']) ?></dd></div>
     <div><dt>Cartons loaded</dt><dd><?= $scanned ?> / <?= $total ?></dd></div>
@@ -71,7 +84,7 @@ $draft = $dn['status'] === 'DRAFT'; ?>
   </form>
 </section>
 <?php endif; ?>
-<?php if (can('Dispatch', 'create')): ?>
+<?php if ($draft && can('Dispatch', 'create')): ?>
 <section class="card">
   <h3>Transport</h3>
   <form method="post" action="<?= e(url("/dispatch/$id/transport")) ?>" class="inline-form">
@@ -82,4 +95,15 @@ $draft = $dn['status'] === 'DRAFT'; ?>
     <button class="btn" type="submit">Save</button>
   </form>
 </section>
+<?php endif; ?>
+<?php if (can('Dispatch','create')): ?>
+<form method="post" class="card inline-form" action="<?= e(url("/dispatch/$id/details")) ?>">
+  <?= App\Core\Csrf::field() ?>
+  <?php if ($draft): ?>
+    <?= field('freight','Freight (₹)',$dn['freight'],['type'=>'number','min'=>'0','step'=>'0.01']) ?>
+  <?php else: ?>
+    <?= field('pod','Proof of delivery reference',$dn['pod'],['maxlength'=>160,'required'=>true]) ?>
+  <?php endif; ?>
+  <button class="btn"><?= $draft ? 'Save freight' : 'Record delivery proof' ?></button>
+</form>
 <?php endif; ?>

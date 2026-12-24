@@ -13,7 +13,7 @@
   <dl class="facts profile-facts">
     <div><dt>Employee code</dt><dd><?= e($profile['employee_code'] ?: '-') ?></dd></div>
     <div><dt>Last sign-in</dt><dd><?= e(fmt_dt($profile['last_login_at']) ?: '-') ?></dd></div>
-    <div><dt>Member since</dt><dd><?= e(substr((string) $profile['created_at'], 0, 10)) ?></dd></div>
+    <div><dt>Member since</dt><dd><?= e(fmt_date($profile['created_at'])) ?></dd></div>
   </dl>
 </section>
 

@@ -25,7 +25,7 @@ final class ExportController extends Controller
         $type = ($_GET['type'] ?? '') === 'MATERIAL_CONSUMPTION' ? 'MATERIAL_CONSUMPTION' : 'SALES_INVOICE';
         $rows = Db::rows('sp_export_bookkeeper', [$this->uid(), $order, $type]);
         if (!$rows) {
-            throw new AppError($type === 'MATERIAL_CONSUMPTION' ? 'No raw material has been consumed for this order yet.' : 'This order has no lines to export.');
+            throw new AppError($type === 'MATERIAL_CONSUMPTION' ? 'No raw material has been consumed for this order yet.' : 'There is no posted invoice for this order. Check Dispatch and Collections.');
         }
         $header = array_keys($rows[0]);
         $label = $rows[0]['voucher_no'] ?? $order;
@@ -37,7 +37,7 @@ final class ExportController extends Controller
         $order = $this->orderId();
         $rows = Db::rows('sp_export_tally', [$this->uid(), $order, null]);
         if (!$rows) {
-            throw new AppError('This order has no lines to export.');
+            throw new AppError('There is no posted invoice for this order. Check Dispatch and Collections.');
         }
         // The procedure returns each order line once, even if two lines look identical.
         $lines = $rows;
@@ -48,7 +48,7 @@ final class ExportController extends Controller
                 $company = $s['setting_value'];
             }
         }
-        $xml = $this->tallyXml($company, $first, $lines);
+        $xml = $this->tallyXml($company, $lines);
 
         try {
             Db::call('sp_tally_sync_log', [$this->uid(), 'SALES_ORDER', $order, $xml, 'EXPORTED', null]);
@@ -71,12 +71,11 @@ final class ExportController extends Controller
     }
 
     /**
-     * Sales voucher import for TallyPrime. Amounts are the taxable value; post GST ledgers in Tally,
-     * or extend this with your tax ledger names once you have them.
+     * Emit a separate balanced voucher for each posted invoice, including split shipments.
      *
      * @param list<array<string,mixed>> $lines
      */
-    private function tallyXml(string $company, array $first, array $lines): string
+    private function tallyXml(string $company, array $lines): string
     {
         $w = new \XMLWriter();
         $w->openMemory();
@@ -95,28 +94,51 @@ final class ExportController extends Controller
         $w->endElement();
         $w->endElement();
         $w->startElement('REQUESTDATA');
+        $vouchers = [];
+        foreach ($lines as $line) {
+            $vouchers[$line['voucher_no']][] = $line;
+        }
+        foreach ($vouchers as $voucher) {
+            $this->writeVoucher($w, $voucher);
+        }
+        $w->endElement(); // REQUESTDATA
+        $w->endElement(); // IMPORTDATA
+        $w->endElement(); // BODY
+        $w->endElement(); // ENVELOPE
+        $w->endDocument();
+        return $w->outputMemory();
+    }
+
+    private function writeVoucher(\XMLWriter $w, array $lines): void
+    {
+        $first = $lines[0];
         $w->startElement('TALLYMESSAGE');
         $w->writeAttribute('xmlns:UDF', 'TallyUDF');
         $w->startElement('VOUCHER');
         $w->writeAttribute('VCHTYPE', 'Sales');
         $w->writeAttribute('ACTION', 'Create');
         $w->writeAttribute('OBJVIEW', 'Invoice Voucher View');
-        $w->writeElement('DATE', date('Ymd'));
+        $w->writeElement('DATE', str_replace('-', '', $first['voucher_date']));
         $w->writeElement('VOUCHERTYPENAME', 'Sales');
         $w->writeElement('VOUCHERNUMBER', (string) $first['voucher_no']);
         $w->writeElement('REFERENCE', (string) $first['order_number']);
         $w->writeElement('PARTYLEDGERNAME', (string) $first['party_name']);
         $w->writeElement('PERSISTEDVIEW', 'Invoice Voucher View');
-        $total = 0.0;
-        foreach ($lines as $l) {
-            $total += (float) $l['amount'];
-        }
+        $total = (float)$first['total_amount'];
         $w->startElement('ALLLEDGERENTRIES.LIST');
         $w->writeElement('LEDGERNAME', (string) $first['party_name']);
         $w->writeElement('ISDEEMEDPOSITIVE', 'Yes');
         $w->writeElement('ISPARTYLEDGER', 'Yes');
         $w->writeElement('AMOUNT', number_format(-$total, 2, '.', ''));
         $w->endElement();
+        foreach (['cgst_amount'=>'Output CGST','sgst_amount'=>'Output SGST','igst_amount'=>'Output IGST'] as $key=>$ledger) {
+            if ((float)$first[$key]<=0) continue;
+            $w->startElement('ALLLEDGERENTRIES.LIST');
+            $w->writeElement('LEDGERNAME', $ledger);
+            $w->writeElement('ISDEEMEDPOSITIVE', 'No');
+            $w->writeElement('AMOUNT', (string)$first[$key]);
+            $w->endElement();
+        }
         foreach ($lines as $l) {
             $w->startElement('ALLINVENTORYENTRIES.LIST');
             $w->writeElement('STOCKITEMNAME', (string) $l['stock_item_name']);
@@ -134,11 +156,5 @@ final class ExportController extends Controller
         }
         $w->endElement(); // VOUCHER
         $w->endElement(); // TALLYMESSAGE
-        $w->endElement(); // REQUESTDATA
-        $w->endElement(); // IMPORTDATA
-        $w->endElement(); // BODY
-        $w->endElement(); // ENVELOPE
-        $w->endDocument();
-        return $w->outputMemory();
     }
 }

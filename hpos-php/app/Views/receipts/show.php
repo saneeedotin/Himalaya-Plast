@@ -2,6 +2,9 @@
 <div class="page-head">
   <h1><?= e($grn['receipt_number']) ?> <?= status_pill($grn['status']) ?></h1>
   <div class="head-actions">
+    <?php if ($grn['status']==='SUBMITTED' && can('Accounts','create')): ?>
+      <a class="btn" href="<?= e(url('/purchase-invoices/new?receipt='.$grn['id'])) ?>">New supplier bill</a>
+    <?php endif; ?>
     <?php if ($grn['status'] === 'DRAFT' && can('PurchaseOrders', 'update')): ?>
       <?= action_form('/receipts/' . $grn['id'] . '/submit', 'Submit and book stock', 'Book these quantities into stock?', 'btn btn-primary') ?>
     <?php endif; ?>

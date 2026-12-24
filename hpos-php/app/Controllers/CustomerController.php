@@ -71,7 +71,6 @@ final class CustomerController extends Controller
         return $this->must(Db::row('sp_customer_get', [$this->uid(), $id]));
     }
 
-    /** @return array{name:string,gstin:string,email:string,phone:string} */
     private function formRow(): array
     {
         return [
@@ -79,6 +78,10 @@ final class CustomerController extends Controller
             'gstin' => strtoupper($this->str('gstin')),
             'email' => $this->str('email'),
             'phone' => $this->str('phone'),
+            'credit_days' => $this->str('credit_days'),
+            'credit_limit' => $this->str('credit_limit'),
+            'billing_address' => $this->str('billing_address'),
+            'place_state' => $this->str('place_state'),
         ];
     }
 
@@ -93,8 +96,18 @@ final class CustomerController extends Controller
         if ($row['email'] !== '' && !filter_var($row['email'], FILTER_VALIDATE_EMAIL)) {
             throw new AppError('That email address does not look right.');
         }
-        return (string) Db::callOut('sp_customer_save', [
+        if (!in_array($row['credit_days'], ['', '0', '30', '45', '80'], true)
+            || ($row['credit_limit'] !== '' && !preg_match('/^\d{1,14}(?:\.\d{1,2})?$/D', $row['credit_limit']))) {
+            throw new AppError('Choose the terms and enter a nonnegative credit limit in rupees.');
+        }
+        if (mb_strlen($row['billing_address']) > 255 || ($row['place_state'] !== '' && !preg_match('/^\d{2}$/D',$row['place_state']))) {
+            throw new AppError('Check the billing address and two-digit place of supply code.');
+        }
+        return (string) Db::callOut('sp_customer_save_terms', [
             $this->uid(), $id, $row['name'], $row['gstin'] ?: null, $row['email'] ?: null, $row['phone'] ?: null,
+            $row['credit_days'] === '' ? null : $row['credit_days'],
+            $row['credit_limit'] === '' ? null : $row['credit_limit'],
+            $row['billing_address'] ?: null, $row['place_state'] ?: null,
         ])[0];
     }
 }

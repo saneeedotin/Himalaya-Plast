@@ -148,6 +148,7 @@ BEGIN
       IF p_date>CURDATE() THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Customer PO date cannot be in the future.';
       END IF;
+      CALL sp_check_po_reference(v_customer,p_ref,p_id);
       IF EXISTS(SELECT 1 FROM customer_pos WHERE customer_id=v_customer AND po_number=p_ref AND order_id<>p_id) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='This customer PO is already linked to another order.';
       END IF;
@@ -175,6 +176,10 @@ BEGIN
       END IF;
       IF p_action<>'APPROVE' AND p_note IS NULL THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Give a reason for returning or rejecting this PO.';
+      END IF;
+      IF p_action='APPROVE' THEN
+        INSERT INTO order_terms(order_id,credit_days) VALUES(p_id,fn_credit_days(v_customer))
+          ON DUPLICATE KEY UPDATE credit_days=fn_credit_days(v_customer);
       END IF;
       UPDATE sales_orders SET status=CASE p_action WHEN 'APPROVE' THEN 'PO_APPROVED'
         WHEN 'RETURN' THEN 'DRAFT' WHEN 'REOPEN' THEN 'DRAFT' ELSE 'CANCELLED' END WHERE id=p_id;

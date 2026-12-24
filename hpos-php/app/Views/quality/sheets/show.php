@@ -61,7 +61,7 @@ $options = static function (array $f): array {
     <?php continue; endif; $name = 'v[' . $f['code'] . ']'; $label = $f['label'] . ($f['unit'] ? ' (' . $f['unit'] . ')' : ''); ?>
       <div>
         <?php if ($f['kind'] === 'NUMBER'): ?><?= field($name, $label, '', ['type' => 'number', 'step' => '0.001', 'min' => '0', 'autocomplete' => 'off']) ?>
-        <?php elseif ($f['kind'] === 'CHOICE'): ?><?= select_field($name, $label, '', $options($f), ['blank' => 'Not checked']) ?>
+        <?php elseif ($f['kind'] === 'CHOICE'): ?><?= select_field($name, $label, $f['colour_key'] ?? '', $options($f), ['blank' => 'Not checked']) ?>
         <?php else: ?><?= field($name, $label, '', ['maxlength' => 100, 'autocomplete' => 'off']) ?><?php endif; ?>
       </div>
     <?php endforeach; ?>

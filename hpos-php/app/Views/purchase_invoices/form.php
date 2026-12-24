@@ -9,10 +9,22 @@ $line = static function (array $l, array $items): string {
         . '</div>';
 }; ?>
 <h1>New supplier bill</h1>
+<?php if ($receipts): ?>
+<form method="get" data-confirm="Replace the form with the remaining receipt lines?" action="<?= e(url('/purchase-invoices/new')) ?>" class="inline-form">
+  <div><?= select_field('receipt','Copy accepted goods from a receipt',$row['receipt_id'],$receipts,['blank'=>'No receipt']) ?></div>
+  <button class="btn" type="submit">Load receipt</button>
+</form>
+<?php endif; ?>
 <section class="card">
   <?php if (!empty($error)): ?><div class="alert alert-error" role="alert"><?= e($error) ?></div><?php endif; ?>
   <form method="post" action="<?= e(url('/purchase-invoices')) ?>">
     <?= App\Core\Csrf::field() ?>
+    <input type="hidden" name="request_key" value="<?= e($row['request_key']) ?>">
+    <input type="hidden" name="receipt_id" value="<?= e($row['receipt_id']) ?>">
+    <?php if ($row['receipt_id']): ?>
+      <p><strong><?= e($receipts[$row['receipt_id']] ?? 'No unbilled goods left on this receipt.') ?></strong></p>
+      <p class="hint">Use accepted quantities and rates. Reduce a quantity or remove a line for partial billing. <a href="<?= e(url('/purchase-invoices/new')) ?>">Start without a receipt</a></p>
+    <?php endif; ?>
     <div class="grid-2">
       <div><?= select_field('supplier_id', 'Supplier', $row['supplier_id'] ?? '', $suppliers, ['blank' => 'Choose...', 'required' => true, 'empty' => ['/suppliers/new', 'Add a supplier']]) ?></div>
       <div></div>
@@ -26,7 +38,8 @@ $line = static function (array $l, array $items): string {
     <p><button class="btn" type="button" data-add-row="invoice-line-template" data-target="invoice-lines">Add line</button></p>
     <?= field('total_amount', 'Total amount (only when there are no lines)', $row['total_amount'] ?? '', ['type' => 'number', 'step' => '0.01', 'min' => '0']) ?>
     <div class="form-actions">
-      <button class="btn btn-primary" type="submit">Save draft</button>
+      <?php if (can('Accounts','update')): ?><button class="btn btn-primary" name="post_now" value="1" type="submit">Save and post</button><?php endif; ?>
+      <button class="btn" type="submit">Save draft</button>
       <a class="btn" href="<?= e(url('/purchase-invoices')) ?>">Cancel</a>
     </div>
   </form>

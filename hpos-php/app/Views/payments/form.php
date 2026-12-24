@@ -22,12 +22,12 @@ $type = $row['party_type'] ?? 'CUSTOMER'; ?>
     <?php if (empty($row['sales_invoice_id']) && empty($row['purchase_invoice_id'])): ?>
     <label for="f_invoice_ref">Settle an invoice (optional)</label>
     <select id="f_invoice_ref" name="invoice_ref">
-      <option value="">On account, not tied to an invoice</option>
+      <option value="">Automatic match or advance</option>
       <?php foreach ($openInvoices as $inv): ?>
         <option value="<?= e($inv['ref']) ?>" data-party="<?= e($inv['party']) ?>" data-outstanding="<?= e($inv['outstanding']) ?>"><?= e($inv['number']) ?> (owing <?= e(fmt_num($inv['outstanding'])) ?>)</option>
       <?php endforeach; ?>
     </select>
-    <p class="hint">Pick the customer or supplier first; their unpaid invoices appear here. Leave it on account to record money that is not for one invoice.</p>
+    <p class="hint">If there is exactly one open invoice for this party, automatic matching applies up to its balance. Any unmatched amount stays as an advance. You can allocate it from Payments.</p>
     <?php endif; ?>
     <?= field('amount', 'Amount', $row['amount'] ?? '', ['type' => 'number', 'step' => '0.01', 'min' => '0', 'required' => true]) ?>
     <?= select_field('mode', 'Mode', $row['mode'] ?? 'BANK_TRANSFER', App\Controllers\PaymentController::MODES) ?>

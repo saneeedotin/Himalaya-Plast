@@ -22,12 +22,12 @@ $revisionField = '<input type="hidden" name="revision" value="' . (int)$quote['r
 <section class="card quote-sheet">
   <div class="journey-head">
     <div><small>Himalaya Plast · Quotation</small><h2><?= e($quote['quote_number']) ?> · v<?= (int)$quote['revision'] ?></h2></div>
-    <span class="po-number"><?= e(substr($quote['created_at'],0,10)) ?></span>
+    <span class="po-number"><?= e(fmt_date($quote['created_at'])) ?></span>
     <?php if (in_array($stage,['SUPERSEDED','EXPIRED'],true)): ?><strong><?= e($stage) ?></strong><?php endif; ?>
   </div>
   <div class="grid-2">
     <p><b><?= e($quote['customer_name']) ?></b><br><?= e($quote['gstin']) ?></p>
-    <p>Valid until <b><?= e($quote['valid_until']) ?></b><br>Delivery <b><?= e($quote['delivery_date']) ?></b></p>
+    <p>Valid until <b><?= e(fmt_date($quote['valid_until'])) ?></b><br>Delivery <b><?= e(fmt_date($quote['delivery_date'])) ?></b></p>
   </div>
   <table class="table">
     <thead><tr><th>Product and specification</th><th class="num">Metres</th><th class="num">₹ / m</th><th class="num">Amount</th></tr></thead>

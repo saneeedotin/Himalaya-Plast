@@ -16,13 +16,24 @@ $open = in_array($inv['status'], ['UNPAID', 'PARTIAL'], true); ?>
     <div><dt>Customer</dt><dd><a href="<?= e(url('/customers/' . $inv['customer_id'])) ?>"><?= e($inv['customer_name']) ?></a></dd></div>
     <div><dt>GSTIN</dt><dd><?= e($inv['customer_gstin'] ?: 'Unregistered') ?></dd></div>
     <div><dt>Order</dt><dd><?php if ($inv['sales_order_id']): ?><a href="<?= e(url('/orders/' . $inv['sales_order_id'])) ?>"><?= e($inv['order_number']) ?></a><?php else: ?>-<?php endif; ?></dd></div>
-    <div><dt>Invoice date</dt><dd><?= e(substr((string) $inv['invoice_date'], 0, 10)) ?></dd></div>
-    <div><dt>Due</dt><dd><?= e(substr((string) $inv['due_date'], 0, 10)) ?></dd></div>
+    <div><dt>Invoice date</dt><dd><?= e(fmt_date($inv['invoice_date'])) ?></dd></div>
+    <div><dt>Due</dt><dd><?= e(fmt_date($inv['due_date'])) ?></dd></div>
     <div><dt>IRN</dt><dd><?= e($inv['irn'] ?: '-') ?></dd></div>
     <div><dt>E-way bill</dt><dd><?= e($inv['eway_bill_number'] ?: '-') ?></dd></div>
   </dl>
 </section>
 
+<?php if ($inv['delivery_note_id'] && $inv['status']!=='CANCELLED' && can('Accounts','update') && (!$inv['irn'] || !$inv['eway_bill_number'])): ?>
+<details class="record-group">
+  <summary>Add issued e-way bill or IRN</summary>
+  <form method="post" class="inline-form" action="<?= e(url("/invoices/$id/references")) ?>">
+    <?= App\Core\Csrf::field() ?>
+    <?php if (!$inv['eway_bill_number']): ?><?= field('eway','E-way bill number','',['maxlength'=>12]) ?><?php endif; ?>
+    <?php if (!$inv['irn']): ?><?= field('irn','Invoice reference number','',['maxlength'=>64]) ?><?php endif; ?>
+    <button class="btn">Attach references</button>
+  </form>
+</details>
+<?php endif; ?>
 <h2>Lines</h2>
 <div class="card flush">
 <table class="table">
@@ -57,7 +68,7 @@ $open = in_array($inv['status'], ['UNPAID', 'PARTIAL'], true); ?>
   <thead><tr><th>Payment</th><th>Date</th><th>Mode</th><th>Reference</th><th>Status</th><th class="num">Amount</th></tr></thead>
   <tbody>
   <?php foreach ($payments as $p): ?>
-    <tr><td><?= e($p['payment_number']) ?></td><td><?= e(substr((string) $p['payment_date'], 0, 10)) ?></td><td><?= e(App\Controllers\PaymentController::MODES[$p['mode_of_payment']] ?? $p['mode_of_payment']) ?></td><td><?= e($p['reference_number']) ?></td><td><?= status_pill($p['status']) ?></td><td class="num"><?= e(fmt_num($p['amount'])) ?></td></tr>
+    <tr><td><?= e($p['payment_number']) ?></td><td><?= e(fmt_date($p['payment_date'])) ?></td><td><?= e(App\Controllers\PaymentController::MODES[$p['mode_of_payment']] ?? $p['mode_of_payment']) ?></td><td><?= e($p['reference_number']) ?></td><td><?= status_pill($p['status']) ?></td><td class="num"><?= e(fmt_num($p['amount'])) ?></td></tr>
   <?php endforeach; ?>
   </tbody>
 </table>

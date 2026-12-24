@@ -22,7 +22,7 @@
   <?php foreach ($rows as $r): $id=$r['id']; ?>
     <tr>
       <td><a href="<?= e(url(($quotes ? '/quotations/' : '/enquiries/') . $id)) ?>"><?= e($quotes ? $r['quote_number'] . ' · v' . $r['revision'] : $r['enquiry_number']) ?></a>
-        <br><small><?= e($quotes ? $r['enquiry_number'] : substr($r['created_at'],0,10)) ?></small></td>
+        <br><small><?= e($quotes ? $r['enquiry_number'] : fmt_date($r['created_at'])) ?></small></td>
       <td><?= e($r['customer']) ?><br><small><?= e($r['contact']) ?></small></td>
       <td><?= status_pill($r['stage']) ?></td>
       <td><?= e($quotes ? $r['valid_until'] : ($r['metres'] ? trim_zeros($r['metres']) : '—')) ?></td>

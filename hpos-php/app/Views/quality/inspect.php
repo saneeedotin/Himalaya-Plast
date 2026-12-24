@@ -3,11 +3,13 @@ $batchNo = $batch['batch_number'];
 $path = '/quality/new?batch='.rawurlencode($batchNo);
 $blocked = in_array($batch['rework_state'],['OPEN','RUNNING'],true);
 $jobsById = [];
-foreach ($jobs as $j) $jobsById[$j['job_card_id']] = $j['workstation_code'].' · '.trim_zeros($j['good_qty']).' m'.($j['die_code'] ? ' · '.$j['die_code'] : '');
+foreach ($jobs as $j) $jobsById[$j['job_card_id']] = $j['workstation_code'].' · '.trim_zeros(fmt_num($j['good_qty'],3)).' m'.($j['die_code'] ? ' · '.$j['die_code'] : '');
 $jobId = $source['job_card_id'] ?? $post['job'] ?? array_key_first($jobsById);
 $serials = [];
 foreach ($cartons as $c) $serials[$c['serial']] = $c['serial'].($c['printed_ref'] ? ' / '.$c['printed_ref'] : '').' · '.trim_zeros($c['metres']).' m';
 $results = ['PASS'=>'Approve batch','PENDING'=>'Place on hold','REJECT'=>'Reject','REWORK'=>'Send for rework','SCRAP'=>'Scrap whole batch'];
+$release = in_array($batch['last_result'], ['PENDING','REWORK'], true);
+if ($release && !$batch['supervisor_access']) unset($results['PASS']);
 if ($batch['last_result']==='REJECT') unset($results['PASS'],$results['PENDING'],$results['REJECT']);
 if ($batch['packed_stock']>0 || (float)$batch['physical_stock']!==(float)$batch['quantity']) unset($results['SCRAP']);
 ?>
@@ -77,7 +79,7 @@ if ($batch['packed_stock']>0 || (float)$batch['physical_stock']!==(float)$batch[
     <p class="muted">Approval covers the entire recorded batch. Check readings marked for manual review against the agreed specification.</p>
     <?php foreach ($fields as $f):
       $code=$f['code']; $lo=$f['min_value']; $hi=$f['max_value'];
-      $val=$values[$code] ?? ''; $choices=[];
+      $val=$values[$code] ?? (!$source && $f['kind']==='CHOICE' ? ($f['colour_key'] ?? '') : ''); $choices=[];
       if ($f['kind']==='CHOICE') foreach (explode(';',(string)$f['choices']) as $pair) {
           [$k,$label] = array_pad(explode('=',$pair,2),2,''); $choices[$k]=$label;
       }
@@ -105,7 +107,18 @@ if ($batch['packed_stock']>0 || (float)$batch['physical_stock']!==(float)$batch[
     <h2>Inspection decision</h2>
     <p class="muted" data-verdict-hint aria-live="polite">Complete all readings for approval. Other decisions require a reason.</p>
     <?= select_field('result','Decision',$post['result'] ?? '',$results,['blank'=>'Choose a decision','required'=>true]) ?>
+    <?php if ($release && !$batch['supervisor_access']): ?>
+      <p class="alert alert-error">Release needs an administrator or a manager with QC access. You can still record a defect.</p>
+    <?php endif; ?>
     <?= textarea_field('notes','Findings and next action',$post['notes'] ?? '',['rows'=>2,'maxlength'=>500]) ?>
+    <?php if ($release && $batch['supervisor_access']): ?>
+      <div data-capa>
+        <h3>Supervisor release</h3>
+        <p>Explain the release in the findings above. Record how the defect was corrected and how it will be prevented.</p>
+        <?= textarea_field('corrective','Corrective action',$post['corrective'] ?? '',['rows'=>2,'maxlength'=>500]) ?>
+        <?= textarea_field('preventive','Preventive action',$post['preventive'] ?? '',['rows'=>2,'maxlength'=>500]) ?>
+      </div>
+    <?php endif; ?>
     <?php if (isset($results['SCRAP'])): ?><label class="check" data-scrap-confirm><input type="checkbox" name="write_off" value="1"> Confirm scrap of <?= e(trim_zeros($batch['quantity'])) ?> m and deduct the whole batch from stock</label><?php endif; ?>
     <div class="form-actions"><button class="btn btn-primary">Save decision</button>
       <a class="btn" href="<?= e(url($path)) ?>">Reload batch</a></div>
@@ -118,7 +131,7 @@ if ($batch['packed_stock']>0 || (float)$batch['physical_stock']!==(float)$batch[
   <?php foreach ($history as $h): ?>
     <div class="run-line"><div><a href="<?= e(url('/quality/'.$h['id'])) ?>"><?= e($h['report_number']) ?></a>
       <small><?= e(fmt_dt($h['inspected_at']).' · '.$h['inspector_name']) ?></small></div>
-      <span><?= e(trim_zeros($h['batch_output_qty'])) ?> m</span><?= qc_badge($h['status']) ?>
+      <span><?= e(trim_zeros(fmt_num($h['batch_output_qty'],3))) ?> m</span><?= qc_badge($h['status']) ?>
     </div>
   <?php endforeach; ?>
 </section>

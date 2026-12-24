@@ -116,6 +116,12 @@ check('below the minimum with no usage is Order now, suggesting the gap to the m
 check('a material never used and with no minimum is OK', advice($e)['status'] === 'OK');
 check('the estimated rate is the standard cost', (float) $rA['est_rate'] === 25.0);
 
+Db::call('sp_buying_pack_save',[$admin,$a,null,null,$sup,25]);
+check('160 kg rounds to seven bags of 25 kg', (float)advice($a)['order_qty']===175.0);
+check('item shows the configured bag size', (float)Db::row('sp_item_get',[$admin,$a])['pack_size']===25.0);
+Db::call('sp_buying_pack_save',[$admin,$a,null,null,$sup,null]);
+check('clearing pack size restores whole-unit advice', (float)advice($a)['order_qty']===160.0);
+
 echo "\n== Lead time, lot size and supplier\n";
 refuses('a lead time over a year is refused', fn () => Db::call('sp_item_buying_save', [$admin, $a, 400, null, null]), '0 to 365');
 refuses('an unknown supplier is refused', fn () => Db::call('sp_item_buying_save', [$admin, $a, 7, null, '00000000-0000-0000-0000-000000000000']), 'Supplier not found');

@@ -8,7 +8,7 @@ foreach (['HPOS_DB_HOST', 'HPOS_DB_PASS', 'HPOS_PUSH_PEM', 'HPOS_PUSH_PUBLIC'] a
 }
 return [
     'db' => [
-        'host' => getenv('HPOS_DB_HOST'), 'name' => 'hpos', 'user' => 'hpos_app',
+        'host' => getenv('HPOS_DB_HOST'), 'name' => getenv('HPOS_DB_NAME') ?: 'hpos', 'user' => 'hpos_app',
         'pass' => getenv('HPOS_DB_PASS'), 'timezone' => '+05:30',
     ],
     'push' => [

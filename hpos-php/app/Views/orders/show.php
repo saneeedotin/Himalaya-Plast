@@ -24,6 +24,9 @@ $started = (float) $order['produced_qty'] > 0; ?>
     <div><dt>Customer</dt><dd><?php if ($order['customer_id']): ?><a href="<?= e(url('/customers/' . $order['customer_id'])) ?>"><?= e($order['customer_name']) ?></a><?php else: ?><?= e($order['customer_name']) ?><?php endif; ?></dd></div>
     <div><dt>GSTIN</dt><dd><?= e($order['customer_gstin'] ?: '-') ?></dd></div>
     <?php if ($order['agreed_days']!==null): ?><div><dt>Payment terms</dt><dd><?= $order['agreed_days'] ? (int)$order['agreed_days'].' days from invoice' : 'Advance' ?></dd></div><?php endif; ?>
+    <?php if (!empty($order['reserved_advance']) && $order['reserved_advance']>0): ?>
+      <div><dt>Advance available for this order</dt><dd>₹<?= e(fmt_num($order['reserved_advance'])) ?></dd></div>
+    <?php endif; ?>
     <div><dt>Order date</dt><dd><?= e(fmt_dt($order['transaction_date'])) ?></dd></div>
     <div><dt>Delivery by</dt><dd><?= e(fmt_date($order['delivery_date'])) ?></dd></div>
     <div><dt>Customer channel</dt><dd><?= e(App\Controllers\OrderController::APPROVAL[$order['approval_method']] ?? $order['approval_method']) ?></dd></div>

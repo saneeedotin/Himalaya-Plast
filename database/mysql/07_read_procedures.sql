@@ -206,6 +206,9 @@ BEGIN
 
   SELECT s.*, EXISTS(SELECT 1 FROM workflow_owner WHERE user_id=p_actor) AS archive_owner,
          (SELECT reason FROM training_orders WHERE order_id=s.id) AS archive_reason,
+         IF(fn_can(p_actor,'Accounts','read'),(SELECT SUM(pa.remaining) FROM order_advances oa
+             JOIN payment_advances pa ON pa.payment_id=oa.payment_id JOIN payment_entries pe ON pe.id=pa.payment_id
+             WHERE oa.order_id=s.id AND pe.status='SUBMITTED'),NULL) AS reserved_advance,
          (SELECT credit_days FROM order_terms WHERE order_id=s.id) AS agreed_days, so.notes, so.proforma_ref, so.proforma_sent_at,
          c.email AS customer_email, c.phone AS customer_phone, u.name AS confirmed_by_name
     FROM v_order_summary s
@@ -482,21 +485,23 @@ CREATE PROCEDURE sp_payment_list(IN p_actor CHAR(36))
 BEGIN
   CALL sp_require_permission(p_actor, 'Accounts', 'read');
   SELECT pe.*, COALESCE(c.name, s.name) AS party_name, si.invoice_number AS sales_invoice_number,
-         pi.invoice_number AS purchase_invoice_number,adv.remaining,
+         pi.invoice_number AS purchase_invoice_number,adv.remaining,ao.id AS advance_order_id,ao.order_number AS advance_order_number,
          (SELECT GROUP_CONCAT(COALESCE(sale.invoice_number,bill.invoice_number) ORDER BY x.created_at SEPARATOR ', ')
             FROM advance_allocations x LEFT JOIN sales_invoices sale ON sale.id=x.sales_invoice_id
             LEFT JOIN purchase_invoices bill ON bill.id=x.purchase_invoice_id
             WHERE x.payment_id=pe.id AND x.reversed_at IS NULL) AS allocations
     FROM payment_entries pe
     LEFT JOIN payment_advances adv ON adv.payment_id=pe.id AND pe.status='SUBMITTED'
+    LEFT JOIN order_advances oa ON oa.payment_id=adv.payment_id
+    LEFT JOIN sales_orders ao ON ao.id=oa.order_id
     LEFT JOIN customers c ON c.id = pe.customer_id
     LEFT JOIN suppliers s ON s.id = pe.supplier_id
     LEFT JOIN sales_invoices si ON si.id = pe.sales_invoice_id
     LEFT JOIN purchase_invoices pi ON pi.id = pe.purchase_invoice_id
    ORDER BY pe.created_at DESC;
-  SELECT id,customer_id AS party_id,invoice_number,outstanding FROM sales_invoices WHERE status IN ('UNPAID','PARTIAL')
+  SELECT id,customer_id AS party_id,invoice_number,outstanding,sales_order_id FROM sales_invoices WHERE status IN ('UNPAID','PARTIAL')
   UNION ALL
-  SELECT id,supplier_id,invoice_number,outstanding FROM purchase_invoices WHERE status IN ('UNPAID','PARTIAL')
+  SELECT id,supplier_id,invoice_number,outstanding,NULL FROM purchase_invoices WHERE status IN ('UNPAID','PARTIAL')
   ORDER BY invoice_number;
 END $$
 

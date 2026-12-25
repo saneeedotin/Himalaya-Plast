@@ -430,6 +430,15 @@ BEGIN
     IF v_si IS NULL AND v_pi IS NULL THEN
       SELECT customer_id,supplier_id INTO v_customer,v_supplier FROM payment_entries WHERE id=p_id;
       INSERT INTO payment_advances(payment_id,remaining) VALUES(p_id,v_amount);
+      IF v_customer IS NOT NULL AND EXISTS(
+        SELECT 1 FROM payment_entries WHERE id=p_id AND TRIM(reference_number) REGEXP '^(ADVANCE|IMMEDIATE)-SO-[0-9]{4}-[0-9]+$'
+      ) THEN
+        INSERT INTO order_advances(payment_id,order_id)
+          SELECT p.id,o.id FROM payment_entries p JOIN sales_orders o ON o.customer_id=p.customer_id
+           AND o.order_number=SUBSTRING_INDEX(TRIM(p.reference_number),'-',-3)
+           WHERE p.id=p_id AND o.status NOT IN ('DRAFT','CANCELLED');
+        IF ROW_COUNT()<>1 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Check the order reference and customer before posting this advance.'; END IF;
+      END IF;
       CALL sp_match_advances(COALESCE(v_customer,v_supplier),v_customer IS NOT NULL,NULL,NULL,p_actor);
     END IF;
     CALL sp_audit(p_actor, 'PAYMENT_SUBMITTED', NULL, JSON_OBJECT('paymentId', p_id, 'amount', v_amount));
@@ -448,6 +457,9 @@ BEGIN
     IF v_si IS NOT NULL THEN SELECT id INTO v_si FROM sales_invoices WHERE id=v_si FOR UPDATE; END IF;
     IF v_pi IS NOT NULL THEN SELECT id INTO v_pi FROM purchase_invoices WHERE id=v_pi FOR UPDATE; END IF;
     CALL sp_return_advances(p_id,NULL,NULL);
+    IF EXISTS(SELECT 1 FROM order_advances WHERE payment_id=p_id) THEN
+      CALL sp_gl_unpost_source('ADVANCE_TRANSFER',p_id,'Order receipt cancelled');
+    END IF;
     UPDATE payment_entries SET status = 'CANCELLED' WHERE id = p_id AND status <> 'CANCELLED';
     IF v_si IS NOT NULL THEN CALL sp_recalc_sales_invoice(v_si); END IF;
     IF v_pi IS NOT NULL THEN CALL sp_recalc_purchase_invoice(v_pi); END IF;

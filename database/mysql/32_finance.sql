@@ -45,6 +45,13 @@ CREATE TABLE IF NOT EXISTS payment_advances (
  FOREIGN KEY(payment_id) REFERENCES payment_entries(id), CHECK(remaining>=0)
 ) ENGINE=InnoDB;
 
+-- A receipt explicitly attached to an order can only settle that order's invoices.
+CREATE TABLE IF NOT EXISTS order_advances (
+ payment_id CHAR(36) PRIMARY KEY, order_id CHAR(36) NOT NULL,
+ FOREIGN KEY(payment_id) REFERENCES payment_advances(payment_id),
+ FOREIGN KEY(order_id) REFERENCES sales_orders(id)
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS advance_allocations (
  id CHAR(36) PRIMARY KEY, payment_id CHAR(36) NOT NULL,
  sales_invoice_id CHAR(36), purchase_invoice_id CHAR(36), amount DECIMAL(16,2) NOT NULL,
@@ -120,19 +127,32 @@ match_funds: BEGIN
  DECLARE due DECIMAL(16,2); DECLARE usable DECIMAL(16,2); DECLARE applied DECIMAL(16,2);
  DECLARE billed DATE; DECLARE paid_on DATE; DECLARE open_count INT;
  DECLARE finished BOOLEAN DEFAULT FALSE;
+ DECLARE target_order CHAR(36);
+ DECLARE allow_general BOOLEAN DEFAULT TRUE;
  DECLARE advances CURSOR FOR
    SELECT p.id,p.payment_number,p.payment_date FROM payment_entries p
    JOIN payment_advances b ON b.payment_id=p.id
-   WHERE IF(customer_side,p.customer_id,p.supplier_id)=party AND b.remaining>0
+   LEFT JOIN order_advances oa ON oa.payment_id=p.id
+   WHERE ((oa.order_id IS NULL AND allow_general) OR oa.order_id=target_order)
+     AND IF(customer_side,p.customer_id,p.supplier_id)=party AND b.remaining>0
      AND p.status='SUBMITTED' AND (chosen_payment IS NULL OR p.id=chosen_payment)
-   ORDER BY p.payment_date,p.created_at,p.id FOR UPDATE;
+   ORDER BY oa.order_id IS NULL,p.payment_date,p.created_at,p.id FOR UPDATE;
  IF customer_side THEN
    SELECT id INTO locked_party FROM customers WHERE id=party FOR UPDATE;
    SELECT COUNT(*),MIN(id) INTO open_count,bill FROM sales_invoices
    WHERE customer_id=party AND status IN ('UNPAID','PARTIAL')
      AND (chosen_bill IS NULL OR id=chosen_bill) FOR UPDATE;
    IF open_count=1 THEN
-     SELECT outstanding,invoice_number,invoice_date INTO due,bill_no,billed FROM sales_invoices WHERE id=bill FOR UPDATE;
+     SELECT outstanding,invoice_number,invoice_date,sales_order_id INTO due,bill_no,billed,target_order
+       FROM sales_invoices WHERE id=bill FOR UPDATE;
+     IF chosen_bill IS NOT NULL AND chosen_payment IS NULL THEN
+       -- On issue, only explicitly reserved funds may bypass ambiguity.
+       SELECT COUNT(*)=1 INTO allow_general FROM sales_invoices
+        WHERE customer_id=party AND status IN ('UNPAID','PARTIAL') FOR UPDATE;
+     END IF;
+     IF chosen_payment IS NOT NULL AND EXISTS(
+       SELECT 1 FROM order_advances oa WHERE oa.payment_id=chosen_payment AND NOT (oa.order_id <=> target_order)
+     ) THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='This advance belongs to a different order.'; END IF;
    END IF;
  ELSE
    SELECT id INTO locked_party FROM suppliers WHERE id=party FOR UPDATE;
@@ -186,7 +206,9 @@ CREATE PROCEDURE sp_apply_advances(IN bill CHAR(36))
 BEGIN
  DECLARE cid CHAR(36);
  SELECT customer_id INTO cid FROM sales_invoices WHERE id=bill FOR UPDATE;
- CALL sp_match_advances(cid,TRUE,NULL,NULL,NULL);
+ IF EXISTS(SELECT 1 FROM sales_invoices WHERE id=bill AND status IN ('UNPAID','PARTIAL') AND outstanding>0) THEN
+   CALL sp_match_advances(cid,TRUE,bill,NULL,NULL);
+ END IF;
 END $$
 
 DROP PROCEDURE IF EXISTS sp_advance_apply $$

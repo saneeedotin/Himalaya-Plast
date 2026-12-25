@@ -400,8 +400,15 @@ if ($c1 && $c2) {
         $priorGstin = one("SELECT setting_value FROM system_settings WHERE setting_key='company_gstin'",[]);
         Db::call('sp_settings_set',[$admin,'company_gstin','24AAAAA0000A1Z5']);
         register_shutdown_function(fn()=>Db::call('sp_settings_set',[$admin,'company_gstin',$priorGstin]));
-        $advance=Db::callOut('sp_payment_create',[$admin,'CUSTOMER',$customer,'BANK_TRANSFER','Advance-'.$tag,1000,null,null,null])[0];
+        $otherBill=Db::callOut('sp_sales_invoice_create',[$admin,$customer,null,null,null,null])[0];
+        Db::call('sp_sales_invoice_set_items',[$admin,$otherBill,json_encode([['itemId'=>$fg,'qty'=>1,'rate'=>50,'taxRate'=>18]])]);
+        Db::call('sp_sales_invoice_submit',[$admin,$otherBill,null,null]);
+        $orderNo=one('SELECT order_number FROM sales_orders WHERE id=?',[$orderA]);
+        $advance=Db::callOut('sp_payment_create',[$admin,'CUSTOMER',$customer,'BANK_TRANSFER','ADVANCE-'.$orderNo,16000,null,null,null])[0];
         Db::call('sp_payment_submit',[$admin,$advance]);
+        check('advance reserved for the specified order',one('SELECT order_id FROM order_advances WHERE payment_id=?',[$advance])===$orderA);
+        check('a different open invoice cannot absorb reserved funds',num(one('SELECT outstanding FROM sales_invoices WHERE id=?',[$otherBill]))===59.0);
+        refuses('manual allocation cannot cross orders',fn()=>Db::call('sp_advance_apply',[$admin,$advance,$otherBill]),'different order');
     }
     $s1 = step('scan carton 1', fn () => Db::row('sp_dispatch_scan', [$admin, $c1['carton_code'], 0, null]));
     check('not complete after first scan', (int) ($s1['is_complete'] ?? 1) === 0);
@@ -428,7 +435,8 @@ if ($c1 && $c2) {
         check('split export uses both posted invoices',count(array_unique(array_column($salesExport,'voucher_no')))===2 && (float)array_sum(array_column($salesExport,'total_amount'))===23600.0);
         check('split Tally vouchers',count(array_unique(array_column(Db::rows('sp_export_tally',[$admin,$orderA,null]),'voucher_no')))===2);
         check('split invoices incl GST total 23600', (float)array_sum(array_column($bills,'total'))===23600.0);
-        check('advance applied once across shipments', (float)array_sum(array_column($bills,'balance'))===22600.0);
+        check('advance applied once across shipments', (float)array_sum(array_column($bills,'balance'))===7600.0);
+        check('advance used by both shipments only', (int)one('SELECT COUNT(*) FROM advance_allocations WHERE payment_id=? AND reversed_at IS NULL',[$advance])===2);
         check('first shipment bills 300 m',num(one('SELECT subtotal_amount FROM sales_invoices WHERE delivery_note_id=?',[$firstNote]))===12000.0);
         check('second shipment bills 200 m',num(one('SELECT subtotal_amount FROM sales_invoices WHERE delivery_note_id=?',[$secondNote]))===8000.0);
         step('retry invoice safely',fn()=>Db::call('sp_bill_missing_note',[$admin,$firstNote]));

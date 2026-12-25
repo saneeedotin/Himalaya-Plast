@@ -33,7 +33,7 @@ $type = $row['party_type'] ?? 'CUSTOMER'; ?>
     <?= select_field('mode', 'Mode', $row['mode'] ?? 'BANK_TRANSFER', App\Controllers\PaymentController::MODES) ?>
     <?= select_field('account_id', 'Cash or bank account', $row['account_id'] ?? '', $cashAccounts, ['blank' => 'Chosen by the mode (cash, cheque or bank)']) ?>
     <p class="hint">Pick the bank account or wallet the money moved through. Left alone, cash goes to Cash in Hand, a customer's cheque to Cheques in Hand and anything else to Bank Account.</p>
-    <?= field('reference', 'Reference (UTR, cheque no.)', $row['reference'] ?? '', ['maxlength' => 80]) ?>
+    <?= field('reference', 'Reference (UTR, cheque no.)', $row['reference'] ?? '', ['maxlength' => 80, 'hint'=>'For an order advance without an invoice, use ADVANCE- followed by the full order number.']) ?>
     <?= field('payment_date', 'Date', $row['payment_date'] ?? date('Y-m-d'), ['type' => 'date']) ?>
     <label class="check"><input type="checkbox" name="post_now" value="1"<?= ($row['post_now'] ?? '1') === '1' ? ' checked' : '' ?>> Post it now (an unposted payment does not change the invoice balance)</label>
     <div class="form-actions">

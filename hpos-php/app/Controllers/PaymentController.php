@@ -17,6 +17,9 @@ final class PaymentController extends Controller
         $sets=Db::call('sp_payment_list', [$this->uid()]);
         $open=[];
         foreach ($sets[1] ?? [] as $invoice) {
+            if (!empty($invoice['sales_order_id'])) {
+                $open['order-'.$invoice['sales_order_id']][$invoice['id']]=$invoice['invoice_number'].' · ₹'.fmt_num($invoice['outstanding']);
+            }
             $open[$invoice['party_id']][$invoice['id']]=$invoice['invoice_number'].' · ₹'.fmt_num($invoice['outstanding']);
         }
         $this->render('payments/index', ['title'=>'Payments', 'payments'=>$sets[0], 'open'=>$open]);

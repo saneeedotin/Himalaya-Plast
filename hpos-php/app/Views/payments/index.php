@@ -14,8 +14,11 @@ $modes = App\Controllers\PaymentController::MODES; ?>
       <td><?= e(fmt_date($p['payment_date'])) ?></td>
       <td><?= e($p['party_name']) ?> <small class="muted"><?= $p['party_type'] === 'CUSTOMER' ? 'in' : 'out' ?></small></td>
       <td>
-        <?= e($p['sales_invoice_number'] ?: $p['purchase_invoice_number'] ?: $p['allocations'] ?: 'On account') ?>
-        <?php if ($p['remaining']>0): $choices=$open[$p['customer_id'] ?: $p['supplier_id']] ?? []; ?>
+        <?php if (!empty($p['advance_order_number'])): ?>
+          <strong><?= e($p['advance_order_number']) ?></strong><br>
+        <?php endif; ?>
+        <?= e($p['sales_invoice_number'] ?: $p['purchase_invoice_number'] ?: $p['allocations'] ?: (!empty($p['advance_order_id']) ? 'Reserved for order' : 'On account')) ?>
+        <?php if ($p['remaining']>0): $choices=$open[!empty($p['advance_order_id']) ? 'order-'.$p['advance_order_id'] : ($p['customer_id'] ?: $p['supplier_id'])] ?? []; ?>
           <br><strong>Advance ₹<?= fmt_num($p['remaining']) ?></strong>
           <?php if ($choices && can('Accounts','update')): ?>
             <details><summary>Apply advance</summary>

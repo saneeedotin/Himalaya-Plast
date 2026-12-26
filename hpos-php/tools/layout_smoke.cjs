@@ -42,6 +42,8 @@ async function checkIcons(page) {
     return new URL(link.href).pathname;
   })));
   assert(icons.includes('/favicon.ico') && icons.includes('/assets/favicon.png') && icons.includes('/assets/apple-touch-icon.png'), 'Missing HPOS tab icon');
+  const svg = page.locator('link[rel=icon][type="image/svg+xml"][sizes=any]');
+  assert.equal(new URL(await svg.getAttribute('href'), page.url()).pathname, '/assets/brand/himalaya-plast-mark.svg');
 }
 
 async function audit(page) {

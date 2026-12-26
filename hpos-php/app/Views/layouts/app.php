@@ -42,8 +42,7 @@ $dock = array_values(array_filter([
 <nav class="sidebar" id="sidebar" aria-label="Main">
   <button type="button" class="menu-close icon-btn" aria-label="Close menu">&times;</button>
   <a class="sidebar-brand" href="<?= e(url('/')) ?>">
-    <span class="brand-mark"><?= icon('layers') ?></span>
-    <span><span class="brand-name">himalaya plast</span><span class="brand-sub">Factory OS</span></span>
+    <img src="<?= e(asset('brand/himalaya-plast-compact.svg')) ?>" width="612" height="282" alt="Himalaya Plast home">
   </a>
   <div class="sidebar-nav">
     <?php foreach ($nav as $group):

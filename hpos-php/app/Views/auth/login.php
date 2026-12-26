@@ -1,6 +1,6 @@
 <?php /** @var string $email @var ?string $error */ ?>
-<section class="card card-narrow">
-  <h1>Himalaya Plast</h1>
+<section class="card card-narrow login-card">
+  <h1><img class="login-logo" src="<?= e(asset('brand/himalaya-plast.svg')) ?>" width="612" height="290" alt="Himalaya Plast"></h1>
   <p class="muted">Sign in to your account</p>
   <?php if (!empty($error)): ?>
     <div class="alert alert-error" role="alert"><?= e($error) ?></div>

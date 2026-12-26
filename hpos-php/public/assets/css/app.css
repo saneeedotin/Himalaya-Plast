@@ -87,11 +87,9 @@ code, pre { font-family: var(--mono); font-size: .9em; }
   padding: 16px;
   box-shadow: var(--shadow);
 }
-.sidebar-brand { display: flex; align-items: center; gap: 10px; padding: 8px 8px 0; margin-bottom: 20px; text-decoration: none; color: var(--text); flex: none; }
-.brand-mark { width: 32px; height: 32px; border-radius: 12px; background: #0d382c; color: #a7f3d0; display: flex; align-items: center; justify-content: center; flex: none; }
-.brand-mark .icon { width: 16px; height: 16px; }
-.brand-name { display: block; font-weight: 700; font-size: .875rem; letter-spacing: -0.01em; line-height: 1.2; }
-.brand-sub { display: block; font-size: 10px; font-weight: 500; color: var(--muted); }
+.sidebar-brand { display: flex; justify-content: center; padding: 4px 8px; margin-bottom: 14px; flex: none; }
+.sidebar-brand img { width: clamp(100px, 18vh, 144px); max-width: 100%; height: auto; }
+:root[data-theme="dark"] :is(.login-logo, .sidebar-brand img) { filter: saturate(.55) brightness(2.25); }
 .sidebar-nav { flex: 1; overflow-y: auto; padding-right: 6px; margin-right: -6px; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
 .sidebar-nav ul { list-style: none; margin: 0 0 18px; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .nav-group { margin: 0 0 6px; padding: 0 12px; font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
@@ -233,6 +231,8 @@ code, pre { font-family: var(--mono); font-size: .9em; }
 .card-narrow { max-width: 420px; }
 .bare .card-narrow { margin: 12vh auto 0; padding: 32px; border-radius: var(--radius-lg); box-shadow: 0 20px 40px rgba(15, 23, 42, .08); }
 .bare .card-narrow h1 { text-align: center; margin-bottom: 4px; }
+.bare .card-narrow.login-card { margin-top: clamp(12px, (100dvh - 620px) / 2, 12vh); }
+.login-logo { display: block; width: min(100%, 264px); height: auto; margin: 0 auto 20px; }
 .bare .card-narrow > .muted { text-align: center; margin: 0 0 24px; }
 .bare .card-narrow label { font-size: .75rem; text-transform: uppercase; letter-spacing: .06em; color: var(--text-soft); }
 .bare .card-narrow input { min-height: 48px; padding: 10px 16px; }

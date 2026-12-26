@@ -618,6 +618,17 @@ a.tile:hover { border-color: var(--ring); }
 .label .barcode { max-width: 100%; height: auto; }
 .paper { max-width: 800px; margin: 0 auto; background: #fff; color: #000; padding: 20px; }
 .paper .facts dt { color: #555; }
+.document-head {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+  border-bottom: 2px solid #17675f; padding-bottom: 16px; margin-bottom: 16px;
+  break-inside: avoid; break-after: avoid;
+}
+.document-logo { display: block; width: min(100%, 200px); height: auto; }
+.document-head > div { min-width: 0; text-align: right; margin-left: auto; }
+.document-head :is(h1, h2) { margin: 0; font-size: 1.25rem; letter-spacing: .04em; text-transform: uppercase; }
+@media screen {
+  :root[data-theme="dark"] .quote-sheet .document-logo { filter: saturate(.55) brightness(2.25); }
+}
 .signatures { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-top: 80px; }
 .signatures span { border-top: 1px solid #000; padding-top: 4px; min-width: 160px; flex: 0 1 200px; text-align: center; }
 .paper { overflow-wrap: anywhere; }

@@ -1,15 +1,20 @@
 <?php /** @var array $inv @var list<array> $lines @var array<string,string> $settings */
 $company = $inv['seller'] ?? $settings['company_name'] ?? 'Himalaya Plast';
+$address = $inv['seller_address'] ?? $settings['company_address'] ?? '';
 $gstin = $inv['seller_gstin'] ?? $settings['company_gstin'] ?? '';
 $inter = (float) $inv['igst_amount'] > 0; ?>
 <div class="no-print"><p><button class="btn btn-primary" type="button" data-print>Print or save as PDF</button> <a href="<?= e(url('/invoices/' . $inv['id'])) ?>">Back</a></p></div>
 <article class="paper">
-  <header class="paper-head">
-    <div><h1><?= e($company) ?></h1><?= e($inv['seller_address'] ?? $settings['company_address'] ?? '') ?><?php if ($gstin): ?><p>GSTIN: <?= e($gstin) ?></p><?php else: ?><p class="muted no-print">Set the company GSTIN in Settings before issuing invoices.</p><?php endif; ?></div>
-    <div class="paper-title"><strong><?= $inv['status'] === 'DRAFT' ? 'DRAFT INVOICE' : 'TAX INVOICE' ?></strong><br><?= e($inv['invoice_number']) ?></div>
+  <header class="document-head">
+    <?php require __DIR__ . '/../layouts/document_logo.php'; ?>
+    <div><h1><?= $inv['status'] === 'DRAFT' ? 'DRAFT INVOICE' : 'TAX INVOICE' ?></h1><?= e($inv['invoice_number']) ?></div>
   </header>
+  <p><strong><?= e($company) ?></strong>
+    <?php if ($address): ?><br><?= e($address) ?><?php endif; ?>
+    <?php if ($gstin): ?><br>GSTIN: <?= e($gstin) ?><?php else: ?><span class="muted no-print"><br>Set the company GSTIN in Settings before issuing invoices.</span><?php endif; ?>
+  </p>
   <dl class="facts">
-    <div><dt>Bill to</dt><dd><?= e($inv['customer_name']) ?><br><?= e($inv['buyer_address'] ?? '') ?><br><?= e($inv['customer_gstin'] ? 'GSTIN: ' . $inv['customer_gstin'] : 'Unregistered') ?></dd></div>
+    <div><dt>Bill to</dt><dd><?= e($inv['customer_name']) ?><?php if (!empty($inv['buyer_address'])): ?><br><?= e($inv['buyer_address']) ?><?php endif; ?><br><?= e($inv['customer_gstin'] ? 'GSTIN: ' . $inv['customer_gstin'] : 'Unregistered') ?></dd></div>
     <?php if (!empty($inv['place_state'])): ?><div><dt>Place of supply · state</dt><dd><?= e($inv['place_state']) ?></dd></div><?php endif; ?>
     <div><dt>Invoice date</dt><dd><?= e(fmt_date($inv['invoice_date'])) ?></dd></div>
     <div><dt>Due date</dt><dd><?= e(fmt_date($inv['due_date'])) ?></dd></div>

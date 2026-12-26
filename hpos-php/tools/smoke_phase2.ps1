@@ -45,6 +45,7 @@ try {
   Ok 'save quotation' ($r.StatusCode -eq 303 -and $r.Location.EndsWith('?v=1')) "$($r.StatusCode)"
   $r = Get-Page $s $quote
   Ok 'draft quotation has a print action' ($r.Content -match 'data-print' -and $r.Content -match 'Mark as sent')
+  Ok 'quotation includes the full logo' ($r.Content -match 'class="document-logo" src="[^"]*/brand/himalaya-plast\.svg')
   $r = Post $s $quote "$quote/sent" @(, @('revision','1'))
   $r = Get-Page $s $quote
   Ok 'sent quotation accepts a PO' ($r.Content -match 'Submit PO for owner approval' -and $r.Content -match 'customer-pos/new\?quote=')

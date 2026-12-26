@@ -20,11 +20,15 @@ $revisionField = '<input type="hidden" name="revision" value="' . (int)$quote['r
   </div>
 </div>
 <section class="card quote-sheet">
-  <div class="journey-head">
-    <div><small>Himalaya Plast · Quotation</small><h2><?= e($quote['quote_number']) ?> · v<?= (int)$quote['revision'] ?></h2></div>
-    <span class="po-number"><?= e(fmt_date($quote['created_at'])) ?></span>
-    <?php if (in_array($stage,['SUPERSEDED','EXPIRED'],true)): ?><strong><?= e($stage) ?></strong><?php endif; ?>
-  </div>
+  <header class="document-head">
+    <?php require __DIR__ . '/../layouts/document_logo.php'; ?>
+    <div>
+      <h2>Quotation</h2>
+      <?= e($quote['quote_number']) ?> · v<?= (int)$quote['revision'] ?><br>
+      <?= e(fmt_date($quote['created_at'])) ?>
+      <?php if (in_array($stage,['SUPERSEDED','EXPIRED'],true)): ?><strong><?= e($stage) ?></strong><?php endif; ?>
+    </div>
+  </header>
   <div class="grid-2">
     <p><b><?= e($quote['customer_name']) ?></b><br><?= e($quote['gstin']) ?></p>
     <p>Valid until <b><?= e(fmt_date($quote['valid_until'])) ?></b><br>Delivery <b><?= e(fmt_date($quote['delivery_date'])) ?></b></p>

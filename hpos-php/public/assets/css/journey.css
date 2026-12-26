@@ -136,7 +136,7 @@
 .quote-sheet { overflow-wrap:anywhere; }
 .quote-sheet .table td:first-child { white-space:normal; }
 @media print {
-  .quote-sheet { border:none; box-shadow:none; overflow:visible; background:white; color:black; }
+  .quote-sheet { padding:0; border:none; box-shadow:none; overflow:visible; background:white; color:black; }
   .quote-sheet .table th, .quote-sheet .table td { color:black; background:white; }
   .quote-sheet tr { break-inside:avoid; }
   body:has(.quote-sheet) .alert { display:none; }

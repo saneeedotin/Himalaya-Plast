@@ -239,6 +239,7 @@ try {
   Ok 'barcode label traces the production serial and weight' ($r.Content -match 'Box-3' -and $r.Content -match '1.275 kg')
   Ok 'labels: barcode starts and ends with the * guard (10 bars + gaps per char)' ($r.Content -match '<rect x="20" y="0" width="2"')
   $r = Get-Page $s "/dispatch/$dn/print"
+  Ok 'delivery note includes the full logo' ($r.Content -match 'class="document-logo" src="[^"]*/brand/himalaya-plast\.svg')
   Ok 'delivery note print: totals and signature lines' ($r.Content -match 'Delivery note' -and $r.Content -match '>100<' -and $r.Content -match 'Received by')
 
   # dock-gate scan

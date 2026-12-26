@@ -77,6 +77,7 @@ try {
   Ok 'invoice writes are retired' ((Post $s "/invoices/$inv" "/invoices/$inv/lines" @()).StatusCode -eq 404 -and (Post $s "/invoices/$inv" "/invoices/$inv/submit" @()).StatusCode -eq 404 -and (Post $s "/invoices/$inv" "/invoices/$inv/einvoice" @()).StatusCode -eq 404)
   $r = Get-Page $s "/invoices/$inv/print"
   Ok 'print (posted): TAX INVOICE with the IRN' ($r.Content -match 'TAX INVOICE' -and $r.Content -match 'IRN-TEST-123')
+  Ok 'invoice includes the full logo' ($r.Content -match 'class="document-logo" src="[^"]*/brand/himalaya-plast\.svg')
 
   # payments
   $r = Get-Page $s "/payments/new?sales_invoice=$inv"

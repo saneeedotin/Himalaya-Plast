@@ -8,7 +8,10 @@ foreach ($cartons as $c) {
 } ?>
 <div class="no-print"><p><button class="btn btn-primary" type="button" data-print>Print</button> <a href="<?= e(url('/dispatch/' . $dn['id'])) ?>">Back</a></p></div>
 <article class="paper">
-  <h1>Delivery note <?= e($dn['dn_number']) ?></h1>
+  <header class="document-head">
+    <?php require __DIR__ . '/../layouts/document_logo.php'; ?>
+    <div><h1>Delivery note</h1><?= e($dn['dn_number']) ?></div>
+  </header>
   <dl class="facts">
     <div><dt>Customer GSTIN</dt><dd><?= e($dn['customer_gstin'] ?: 'Unregistered') ?></dd></div>
     <div><dt>Invoice</dt><dd><?php if ($dn['invoice_id'] && can('Accounts')): ?><a href="<?= e(url('/invoices/'.$dn['invoice_id'])) ?>"><?= e($dn['invoice_number']) ?></a><?php else: ?><?= e($dn['invoice_number'] ?: 'Pending') ?><?php endif; ?></dd></div>

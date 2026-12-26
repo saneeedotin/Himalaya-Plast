@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title><?= e($title) ?> · HPOS</title>
+<link rel="icon" href="<?= e(url('/favicon.ico')) ?>" sizes="16x16 32x32 48x48">
+<link rel="icon" href="<?= e(asset('favicon.png')) ?>" type="image/png" sizes="48x48">
+<link rel="apple-touch-icon" href="<?= e(asset('apple-touch-icon.png')) ?>" sizes="180x180">
 <script src="<?= e(asset('js/theme.js')) ?>"></script>
 <link rel="stylesheet" href="<?= e(asset('css/app.css')) ?>">
 <link rel="stylesheet" href="<?= e(asset('css/mobile.css')) ?>" media="screen">

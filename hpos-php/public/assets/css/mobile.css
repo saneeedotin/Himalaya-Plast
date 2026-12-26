@@ -1,8 +1,17 @@
 /* Keep print layouts independent of the viewport used to open the print dialog. */
+@media (max-width: 1280px) {
+  .journal-line { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .journal-line > :nth-child(-n+2) { grid-column: 1/-1; }
+  .journal-line .btn { justify-self: start; }
+}
+@media (min-width: 901px) and (max-width: 1024px) {
+  .topbar { padding-inline: 20px; }
+  .topsearch { width: 250px; }
+}
 @media (max-width: 1150px) {
   .content { padding-inline: 20px; overflow-wrap: anywhere; }
-  .journal-line, .note-line { grid-template-columns: repeat(2,minmax(0,1fr)); }
-  .journal-line > :first-child, .note-line > :first-child { grid-column: 1/-1; }
+  .note-line { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .note-line > :first-child { grid-column: 1/-1; }
   .content :is(select,input,textarea,form,fieldset,details), .bare-content input { min-width: 0; max-width: 100%; }
   :is(.grid-2,.floor-grid,.order-line,.journal-line,.note-line,.invoice-line,.bom-line,.slot-fields,.reading-form,.setup-grid,.filter-row,.head-actions,.run-output,.run-line,.facts,.queue-order,.books-grid) > * { min-width: 0; }
   .floor-grid { grid-template-columns: repeat(auto-fill,minmax(min(100%,320px),1fr)); }
@@ -111,7 +120,8 @@
   .hero-list { gap: 9px; }
   .stats, .tiles, .book-tiles { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; margin-bottom: 14px; }
   .stats > .card, .stat, .book-tile { margin: 0; padding: 13px; border-radius: 14px; }
-  .stat-value, .book-tile-value, .stats > .card h2 { font-size: 20px; margin: 8px 0 4px; line-height: 1.18; }
+  .stat-value, .stats > .card h2 { font-size: 20px; }
+  .stat-value, .book-tile-value, .stats > .card h2 { margin: 8px 0 4px; line-height: 1.18; }
   .stats > .card .muted, .stat-label { font-size: 13px; }
   .journey-head, .run-line, .run-form { gap: 10px; }
   .facts { gap: 12px; }

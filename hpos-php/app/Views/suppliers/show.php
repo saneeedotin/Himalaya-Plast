@@ -6,11 +6,11 @@
     <?php if (can('Suppliers', 'delete')): ?><?= action_form('/suppliers/' . $supplier['id'] . '/delete', 'Delete', 'Delete this supplier?', 'btn btn-danger') ?><?php endif; ?>
   </div>
 </div>
-<section class="card">
-  <dl class="facts">
-    <div><dt>GSTIN</dt><dd><?= e($supplier['gstin'] ?: '-') ?></dd></div>
+<section class="card contact-card">
+  <dl class="facts supplier-facts">
     <div><dt>Email</dt><dd><?= e($supplier['email'] ?: '-') ?></dd></div>
     <div><dt>Phone</dt><dd><?= e($supplier['phone'] ?: '-') ?></dd></div>
+    <div><dt>GSTIN</dt><dd><?= e($supplier['gstin'] ?: '-') ?></dd></div>
     <div><dt>Status</dt><dd><?= e($supplier['status']) ?></dd></div>
   </dl>
 </section>

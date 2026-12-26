@@ -7,11 +7,11 @@
   </div>
 </div>
 
-<section class="card">
-  <dl class="facts">
-    <div><dt>GSTIN</dt><dd><?= e($customer['gstin'] ?: '-') ?></dd></div>
-    <div><dt>Email</dt><dd><?= e($customer['email'] ?: '-') ?></dd></div>
+<section class="card contact-card">
+  <dl class="facts customer-facts">
+    <div class="contact-email"><dt>Email</dt><dd><?= e($customer['email'] ?: '-') ?></dd></div>
     <div><dt>Phone</dt><dd><?= e($customer['phone'] ?: '-') ?></dd></div>
+    <div><dt>GSTIN</dt><dd><?= e($customer['gstin'] ?: '-') ?></dd></div>
     <div><dt>Billing address</dt><dd><?= e($customer['billing_address'] ?: '—') ?></dd></div>
     <div><dt>Place of supply</dt><dd><?= e($customer['place_state'] ?: substr((string)$customer['gstin'],0,2) ?: '—') ?></dd></div>
     <div><dt>Payment terms</dt><dd><?= $customer['credit_days'] === null ? 'Company default' : ($customer['credit_days'] ? (int)$customer['credit_days'].' days' : 'Advance') ?></dd></div>
@@ -19,9 +19,8 @@
       <?php if ($customer['credit_limit'] !== null && ($ledger['outstanding'] ?? 0) > $customer['credit_limit']): ?><?= pill('Over limit','fail') ?><?php endif; ?>
     </dd></div>
     <?php if ($ledger): ?>
-      <?php foreach ($ledger as $k => $v): if ($k === 'customer_id') { continue; } ?>
-        <div><dt><?= e(ucwords(str_replace('_', ' ', $k))) ?></dt><dd><?= is_numeric($v) ? e(fmt_num($v)) : e($v) ?></dd></div>
-      <?php endforeach; ?>
+      <div><dt>Invoiced</dt><dd><?= e(fmt_num($ledger['invoiced'])) ?></dd></div>
+      <div><dt>Outstanding</dt><dd><?= e(fmt_num($ledger['outstanding'])) ?></dd></div>
     <?php endif; ?>
   </dl>
 </section>
